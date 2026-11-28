@@ -6,8 +6,46 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- **`mcp-recall stats`** ([#495](https://github.com/sakebomb/mcp-recall/issues/495)).
+  Shows what has been summarized and how much smaller, with a table by tool,
+  for this project or with `--all` for every store, without asking Claude. The
+  totals match `recall__stats`, and stores are opened read-only.
+- **Every intercepted call is counted, including those passed through**
+  ([#495](https://github.com/sakebomb/mcp-recall/issues/495)). `mcp-recall
+  stats` and `recall__stats` now show calls that were too small to summarize,
+  reused a cached summary, or were short reads, not only the ones stored. Counts
+  go to a `<store>.calls` file beside the store and are folded in on writes
+  that already happen, so a call costs no extra database write.
+- **`mcp-recall status` runs the hook on a sample output**
+  ([#495](https://github.com/sakebomb/mcp-recall/issues/495)). A new
+  `Self-test` line runs the registered PostToolUse command on a synthetic
+  `git log`, as Claude Code would, against a throwaway store, and prints the
+  reduction or why it failed. It gives up after 10 seconds, so a hung hook
+  cannot hang `status`.
+- **`mcp-recall statusline`** ([#495](https://github.com/sakebomb/mcp-recall/issues/495)).
+  One line for Claude Code's status line, such as
+  `recall: 2.4MB kept out today · 31 calls`, for the project the session
+  started in. It always exits 0 and prints nothing if the store cannot be read,
+  so it never blanks the rest of a status line. `install` does not set it up;
+  the FAQ gives the settings snippet.
+- **`mcp-recall install` says what happens next**
+  ([#496](https://github.com/sakebomb/mcp-recall/issues/496)). Install now ends
+  with a short note: the store starts empty, large output is summarized from the
+  first call, and `stats` and `statusline` show what it has done. It also sorts
+  your user-scope MCP servers by whether a handler or profile covers some of
+  their tools, or says to expect savings mainly on large Bash output when there
+  are none. The check is offline.
+
 ### Fixed
 
+- **`install`, `status`, `learn` and `profiles seed` honour `CLAUDE_CONFIG_DIR`**
+  ([#494](https://github.com/sakebomb/mcp-recall/issues/494)). Claude Code keeps
+  its whole config, `.claude.json` included, in `CLAUDE_CONFIG_DIR` when it is
+  set, but these commands always wrote to `~/.claude`, so a second config got no
+  recall server or hooks. They now use that directory, and `status` names the
+  files it actually read.
 - **A store opened only by tool calls records its project path**
   ([#488](https://github.com/sakebomb/mcp-recall/issues/488)). Only the
   session-start hook recorded the path, and a subagent working in its own
