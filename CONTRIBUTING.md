@@ -85,12 +85,15 @@ Release-morning steps:
 3. After it merges, tag the merge commit with a signed tag, then create the GitHub release from that tag. Without a pushed tag, `gh release create` makes an unsigned one itself, so `--verify-tag` refuses to go on without yours:
 
    ```bash
-   git checkout main && git pull --ff-only origin main
-   git tag -s v<version> -m "v<version>"      # signed with your commit-signing key
-   git tag -v v<version>                      # check it before pushing
+   git fetch origin
+   sha="$(gh pr view <release-pr> --json mergeCommit --jq .mergeCommit.oid)"   # not main's tip: another PR may have merged since
+   git tag -s v<version> "$sha" -m "v<version>"   # signed with your commit-signing key
+   git tag -v v<version>                          # check it before pushing
    git push origin v<version>
-   gh release create v<version> --verify-tag --title v<version> --notes-file <changelog section>
+   gh release create v<version> --verify-tag --title v<version> --notes-file notes.md
    ```
+
+   `notes.md` is the release's dated `CHANGELOG.md` section, copied into a file.
 
    `git config tag.gpgsign true` makes every `git tag -a` sign as well. The release runs `publish.yml`, which checks the tag matches `package.json` and stages the package on npm. It also attests the binaries and `install.sh` and attaches them with `SHA256SUMS`.
 4. Approve the staged version with 2FA: `npm stage list mcp-recall`, then `npm stage approve <stage-id>`, or approve it on npmjs.com. Nothing reaches npm until then. CI cannot approve, and the trusted publisher is stage-only, so CI cannot publish directly either.
