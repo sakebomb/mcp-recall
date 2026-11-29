@@ -133,6 +133,19 @@ describe("updateBinary", () => {
     untouched();
   });
 
+  test("aborts with an UpdateError when the download fails mid-way", async () => {
+    const s = releaseServer({});
+    // The lookup and SHA256SUMS succeed; the binary's request fails.
+    const flaky = (async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith(ASSET)) throw new TypeError("socket closed");
+      return fetch(url, init);
+    }) as unknown as typeof fetch;
+    try {
+      await expect(updateBinary(deps(s.base, { fetch: flaky }))).rejects.toThrow(/could not reach .*socket closed/);
+    } finally { s.stop(); }
+    untouched();
+  });
+
   test("aborts when the attestation check fails", async () => {
     const s = releaseServer({});
     const verifyAttestation = () => { throw new UpdateError("the attestation check failed; nothing was changed"); };
@@ -206,21 +219,27 @@ describe("compareVersions", () => {
     expect(compareVersions("1.23.0-dryrun.abc1234", "1.23.0")).toBe(-1);
     expect(compareVersions("1.23.0", "1.23.0-dryrun.abc1234")).toBe(1);
   });
+  test("orders pre-releases identifier by identifier, numbers as numbers", () => {
+    expect(compareVersions("1.0.0-rc.2", "1.0.0-rc.10")).toBe(-1);
+    expect(compareVersions("1.0.0-rc.10", "1.0.0-rc.2")).toBe(1);
+    expect(compareVersions("1.0.0-rc", "1.0.0-rc.1")).toBe(-1);
+    expect(compareVersions("1.0.0-alpha", "1.0.0-beta")).toBe(-1);
+  });
 });
 
 describe("releasesBase", () => {
   test("defaults to the GitHub releases of this repo", () => {
     expect(releasesBase({})).toEqual({ base: "https://github.com/sakebomb/mcp-recall/releases", custom: false });
   });
-  test("accepts https and loopback http overrides", () => {
-    expect(releasesBase({ RECALL_RELEASES_URL: "https://example.com/r/" })).toEqual({ base: "https://example.com/r", custom: true });
-    expect(releasesBase({ RECALL_RELEASES_URL: "http://127.0.0.1:8080/r" }).custom).toBe(true);
+  test("accepts an override on this machine", () => {
+    expect(releasesBase({ RECALL_RELEASES_URL: "http://127.0.0.1:8080/r/" })).toEqual({ base: "http://127.0.0.1:8080/r", custom: true });
     expect(releasesBase({ RECALL_RELEASES_URL: "http://localhost/r" }).custom).toBe(true);
   });
-  test("rejects plain http to another host, and other schemes", () => {
-    expect(() => releasesBase({ RECALL_RELEASES_URL: "http://example.com/r" })).toThrow(UpdateError);
-    expect(() => releasesBase({ RECALL_RELEASES_URL: "file:///tmp/r" })).toThrow(UpdateError);
-    expect(() => releasesBase({ RECALL_RELEASES_URL: "not a url" })).toThrow(UpdateError);
+  test("rejects an override that points at another host, even over https", () => {
+    // The override turns the attestation off, so it must not reach the network.
+    for (const raw of ["https://example.com/r", "http://example.com/r", "file:///tmp/r", "not a url", "http://127.0.0.1.evil.com/r"]) {
+      expect(() => releasesBase({ RECALL_RELEASES_URL: raw })).toThrow(UpdateError);
+    }
   });
 });
 
@@ -235,6 +254,14 @@ describe("latestTag", () => {
   });
   test("rejects a response that is not a redirect", async () => {
     await expect(latestTag("https://x/releases", redirect("https://x/releases/tag/v1.2.3", 200))).rejects.toThrow(/HTTP 200/);
+  });
+  test("says there is no release when the redirect names no tag", async () => {
+    await expect(latestTag("https://x/releases", redirect("https://x/releases"))).rejects.toThrow(/no release found/);
+  });
+  test("turns a network failure into an UpdateError", async () => {
+    const offline = (async () => { throw new TypeError("Unable to connect"); }) as unknown as typeof fetch;
+    await expect(latestTag("https://x/releases", offline)).rejects.toThrow(/could not reach https:\/\/x\/releases\/latest: Unable to connect/);
+    await expect(latestTag("https://x/releases", offline)).rejects.toBeInstanceOf(UpdateError);
   });
 });
 

@@ -52,6 +52,39 @@ function run(env: Record<string, string> = {}, pathPrefix = "") {
 
 const installed = () => path.join(home, ".local", "bin", "mcp-recall");
 
+/**
+ * install.sh against an http://127.0.0.1 server shaped like GitHub's releases:
+ * /releases/latest redirects to the tag, and files are served only from
+ * /releases/download/<tag>/, so a run that reads latest/download fails.
+ * Async: the server answers on this process's event loop.
+ */
+async function runAgainstServer(tag: string): Promise<{ code: number | null; out: string }> {
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(req): Response {
+      const p = new URL(req.url).pathname;
+      if (p === "/releases/latest") {
+        return new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${server.port}/releases/tag/${tag}` } });
+      }
+      const m = /^\/releases\/download\/([^/]+)\/([^/]+)$/.exec(p);
+      const file = m && m[1] === tag ? path.join(dl, m[2]!) : null;
+      return file && existsSync(file) ? new Response(Bun.file(file)) : new Response("Not Found", { status: 404 });
+    },
+  });
+  try {
+    const p = Bun.spawn(["sh", SCRIPT], {
+      env: { HOME: home, PATH: "/usr/local/bin:/usr/bin:/bin", RECALL_RELEASES_URL: `http://127.0.0.1:${server.port}/releases` },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    return { code: await p.exited, out: out + err };
+  } finally {
+    server.stop(true);
+  }
+}
+
 describe.skipIf(process.platform === "win32" || !ASSET)("install.sh", () => {
   test("installs the binary to ~/.local/bin and runs its install by absolute path", () => {
     publish();
@@ -96,10 +129,45 @@ describe.skipIf(process.platform === "win32" || !ASSET)("install.sh", () => {
     expect(existsSync(installed())).toBe(false);
   });
 
-  test("rejects a release base that is not https or file", () => {
-    const r = run({ RECALL_RELEASES_URL: "http://example.com/releases" });
+  test("rejects a release base on another host, even over https", () => {
+    // The override turns the attestation off, so it must not reach the network.
+    for (const base of ["https://example.com/releases", "http://example.com/releases", "http://localhost.evil.com/r"]) {
+      const r = run({ RECALL_RELEASES_URL: base });
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("RECALL_RELEASES_URL is for testing");
+    }
+  });
+
+  test("warns loudly when the release base is overridden", () => {
+    publish();
+    expect(run().out).toContain("WARNING: RECALL_RELEASES_URL is set");
+  });
+
+  test("rejects a relative install dir", () => {
+    publish();
+    const r = run({ RECALL_INSTALL_DIR: "bin" });
     expect(r.code).not.toBe(0);
-    expect(r.out).toContain("must start with https:// or file://");
+    expect(r.out).toContain("must be an absolute path");
+  });
+
+  test("says how to finish when registering the installed binary fails", () => {
+    publish("#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9.9 && exit 0\nexit 4\n");
+    const r = run();
+    expect(r.code).not.toBe(0);
+    expect(existsSync(installed())).toBe(true);
+    expect(r.out).toContain(`then run: ${installed()} install`);
+  });
+
+  test("works when piped to sh, as the one-liner runs it", () => {
+    publish();
+    const p = Bun.spawnSync(["sh"], {
+      stdin: readFileSync(SCRIPT),
+      env: { HOME: home, PATH: "/usr/local/bin:/usr/bin:/bin", RECALL_RELEASES_URL: `file://${path.join(root, "releases")}` },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(p.exitCode).toBe(0);
+    expect(readFileSync(path.join(home, "installed-by"), "utf8").trim()).toBe(installed());
   });
 
   test("installs to RECALL_INSTALL_DIR", () => {
@@ -121,6 +189,24 @@ describe.skipIf(process.platform === "win32" || !ASSET)("install.sh", () => {
       expect(r.code).not.toBe(0);
       expect(r.out).toContain(`cannot write to ${dir}`);
     } finally { chmodSync(dir, 0o755); }
+  });
+
+  test("downloads from the latest release's tag", async () => {
+    publish();
+    const r = await runAgainstServer("v9.9.9");
+    expect(r.out).toContain("downloading");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`${ASSET} v9.9.9`);
+    expect(readFileSync(installed(), "utf8")).toBe(FAKE);
+  });
+
+  test("refuses a binary whose version is not the release's", async () => {
+    // A genuine older binary served under a newer release must not install.
+    publish();
+    const r = await runAgainstServer("v10.0.0");
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("reports 9.9.9, but the release is v10.0.0");
+    expect(existsSync(installed())).toBe(false);
   });
 
   test("notes another mcp-recall earlier on PATH", () => {

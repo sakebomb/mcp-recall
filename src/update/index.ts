@@ -16,7 +16,7 @@
  * tests can drive it against a local server with no network or `gh`.
  */
 import { createHash } from "crypto";
-import { chmodSync, existsSync, realpathSync, renameSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "fs";
 import path from "path";
 import { ephemeralRunner, isStandaloneBinary, shellWord } from "../install/index";
 
@@ -54,34 +54,58 @@ export function compareVersions(a: string, b: string): number {
   if (x.pre === y.pre) return 0;
   if (!x.pre) return 1;
   if (!y.pre) return -1;
-  return x.pre < y.pre ? -1 : 1;
+  // Identifier by identifier, numbers as numbers: rc.2 < rc.10.
+  const xs = x.pre.split(".");
+  const ys = y.pre.split(".");
+  for (let i = 0; i < Math.max(xs.length, ys.length); i++) {
+    const [p, q] = [xs[i], ys[i]];
+    if (p === undefined) return -1;
+    if (q === undefined) return 1;
+    if (p === q) continue;
+    const numeric = /^\d+$/.test(p) && /^\d+$/.test(q);
+    return (numeric ? Number(p) < Number(q) : p < q) ? -1 : 1;
+  }
+  return 0;
 }
 
 /**
  * Where releases are fetched from. `RECALL_RELEASES_URL` replaces it for
- * testing: https://, or http:// on this machine only, so an override can never
- * send the download over plain HTTP across a network.
+ * testing, and only with a server on this machine: it turns the attestation
+ * check off, so it must not be able to point anywhere else.
  */
 export function releasesBase(env: Record<string, string | undefined> = process.env): { base: string; custom: boolean } {
   const raw = env.RECALL_RELEASES_URL;
   if (!raw) return { base: DEFAULT_RELEASES, custom: false };
-  let url: URL;
+  let url: URL | null = null;
   try {
     url = new URL(raw);
-  } catch {
-    throw new UpdateError(`RECALL_RELEASES_URL is not a URL: ${raw}`);
-  }
-  const loopback = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  if (url.protocol !== "https:" && !loopback) {
-    throw new UpdateError(`RECALL_RELEASES_URL must start with https:// (or http:// on localhost): ${raw}`);
+  } catch { /* reported below */ }
+  if (url?.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    throw new UpdateError(`RECALL_RELEASES_URL is for testing: an http://localhost URL, not ${raw}`);
   }
   return { base: raw.replace(/\/+$/, ""), custom: true };
 }
 
+const LOOKUP_TIMEOUT_MS = 30_000;
+const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+
+/** fetch, with a timeout, and a network failure as an UpdateError instead of a stack trace. */
+async function request(url: string, fetchFn: typeof fetch, ms: number, init: RequestInit = {}): Promise<Response> {
+  try {
+    return await fetchFn(url, { ...init, signal: AbortSignal.timeout(ms) });
+  } catch (err) {
+    throw new UpdateError(`could not reach ${url}: ${err instanceof Error ? err.message : String(err)}. Nothing was changed.`);
+  }
+}
+
 /** The latest release's tag, read from the redirect GitHub serves at `<releases>/latest`. */
 export async function latestTag(base: string, fetchFn: typeof fetch = fetch): Promise<string> {
-  const res = await fetchFn(`${base}/latest`, { redirect: "manual" });
-  const tag = /\/tag\/([^/?#]+)$/.exec(res.headers.get("location") ?? "")?.[1];
+  const res = await request(`${base}/latest`, fetchFn, LOOKUP_TIMEOUT_MS, { redirect: "manual" });
+  const location = res.headers.get("location") ?? "";
+  const tag = /\/tag\/([^/?#]+)$/.exec(location)?.[1];
+  if (res.status >= 300 && res.status < 400 && !location.includes("/tag/")) {
+    throw new UpdateError(`no release found at ${base}/latest`);
+  }
   if (res.status < 300 || res.status >= 400 || !tag || !TAG.test(tag)) {
     throw new UpdateError(`could not read the latest release from ${base}/latest (HTTP ${res.status})`);
   }
@@ -89,12 +113,16 @@ export async function latestTag(base: string, fetchFn: typeof fetch = fetch): Pr
 }
 
 async function download(url: string, fetchFn: typeof fetch): Promise<Uint8Array> {
-  const res = await fetchFn(url);
+  const res = await request(url, fetchFn, DOWNLOAD_TIMEOUT_MS);
   if (res.status === 404) {
     throw new UpdateError(`${url} is not there yet: the release may still be publishing. Retry in a few minutes.`);
   }
   if (!res.ok) throw new UpdateError(`download failed: HTTP ${res.status} for ${url}`);
-  return new Uint8Array(await res.arrayBuffer());
+  try {
+    return new Uint8Array(await res.arrayBuffer());
+  } catch (err) {
+    throw new UpdateError(`download of ${url} failed: ${err instanceof Error ? err.message : String(err)}. Nothing was changed.`);
+  }
 }
 
 /** The SHA-256 that a `sha256sum`-format file lists for `file`. */
@@ -134,7 +162,9 @@ export function ghAttestation(which: (cmd: string) => string | null = Bun.which,
       gh, "attestation", "verify", file, "--repo", REPO,
       "--cert-identity", `${SIGNER_WORKFLOW}@refs/tags/${tag}`, "--deny-self-hosted-runners",
     ]);
-    if (r.exitCode !== 0) throw new UpdateError(`the attestation check failed; nothing was changed\n${r.stderr.trim()}`);
+    if (r.exitCode !== 0) {
+      throw new UpdateError(`the attestation check failed (or gh could not reach GitHub); nothing was changed\n${r.stderr.trim()}`);
+    }
     return { checked: true };
   };
 }
@@ -169,14 +199,24 @@ async function fetchChecked(d: UpdateDeps, tag: string): Promise<Uint8Array> {
   return bytes;
 }
 
-function writeStaged(file: string, bytes: Uint8Array): void {
+/**
+ * Writes the download into a fresh private directory beside the binary, so the
+ * final rename stays on one filesystem and no other user can plant or swap the
+ * staged file between the checks and the rename. Returns that directory.
+ */
+function stage(binDir: string, bytes: Uint8Array): string {
+  let dir: string | null = null;
   try {
-    writeFileSync(file, bytes, { mode: 0o755 });
+    dir = mkdtempSync(path.join(binDir, ".mcp-recall-update-"));
+    const file = path.join(dir, "mcp-recall");
+    writeFileSync(file, bytes, { mode: 0o755, flag: "wx" });
     chmodSync(file, 0o755); // the umask may have narrowed the mode above
+    return dir;
   } catch (err) {
+    if (dir) rmSync(dir, { recursive: true, force: true });
     const code = (err as NodeJS.ErrnoException).code ?? String(err);
     throw new UpdateError(
-      `cannot write to ${path.dirname(file)} (${code}); nothing was changed. Re-run as a user who can write there, ` +
+      `cannot write to ${binDir} (${code}); nothing was changed. Re-run as a user who can write there, ` +
       `or reinstall into a directory you own: ${INSTALL_DOCS}`,
     );
   }
@@ -206,9 +246,9 @@ export async function updateBinary(d: UpdateDeps): Promise<"current" | "updated"
   }
   d.out(`Updating mcp-recall ${d.current} → ${latest}`);
   const bytes = await fetchChecked(d, tag);
-  const staged = `${d.execPath}.new`;
+  const stageDir = stage(path.dirname(d.execPath), bytes);
+  const staged = path.join(stageDir, "mcp-recall");
   try {
-    writeStaged(staged, bytes);
     checkAttestation(d, staged, tag);
     const reported = d.runVersion(staged);
     if (reported !== latest) {
@@ -216,7 +256,7 @@ export async function updateBinary(d: UpdateDeps): Promise<"current" | "updated"
     }
     renameSync(staged, d.execPath);
   } finally {
-    rmSync(staged, { force: true });
+    rmSync(stageDir, { recursive: true, force: true });
   }
   d.out(`Replaced ${d.execPath}`);
   const code = d.runInstall(d.execPath);
@@ -281,7 +321,7 @@ export async function updateCommand(current: string): Promise<void> {
     return;
   }
   const { base, custom } = releasesBase();
-  if (custom) console.log(`Using release base ${base} (RECALL_RELEASES_URL)`);
+  if (custom) console.error(`WARNING: RECALL_RELEASES_URL is set: updating from ${base}, with no attestation check`);
   const outcome = await updateBinary(liveDeps(current, asset, base, custom));
   if (outcome === "updated") {
     console.log(

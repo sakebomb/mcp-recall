@@ -42,8 +42,9 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
   `curl -fsSL https://github.com/sakebomb/mcp-recall/releases/latest/download/install.sh | sh`
   picks the right binary, checks it, installs it to `~/.local/bin` and runs
   `mcp-recall install`. `mcp-recall update` upgrades a binary install in place
-  and never downgrades. Both refuse a checksum mismatch, and both refuse to
-  install a binary that does not run. If any check fails, nothing changes.
+  and never downgrades. Both refuse a checksum mismatch, and both refuse a
+  binary that does not run or whose version is not the release's. If any
+  check fails, nothing changes.
   Run from an npm, plugin or source install, `update` prints the command that
   updates that install.
 - **Release binaries carry a build-provenance attestation**

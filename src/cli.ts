@@ -45,7 +45,7 @@ Commands:
   uninstall            Remove hooks + MCP server (--agent NAME, --dry-run)
   status               Show current configuration and health
   update               Replace a standalone binary with the latest release's (checks it first)
-  stats               What has been summarized, and how much smaller, by tool
+  stats                What has been summarized, and how much smaller, by tool
     --all              Every project's store, not just this one
   statusline           One line for Claude Code's statusLine: today's calls and bytes kept out
   serve                Run the MCP server on stdio (Claude Code starts this)

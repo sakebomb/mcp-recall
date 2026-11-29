@@ -94,14 +94,14 @@ To build one from source instead: `bun run build:binary` (this platform) or `bun
 
 ### Verifying a download
 
-A checksum match proves the download is complete and not corrupt. It does not prove where the binary came from, since the binary and `SHA256SUMS` sit side by side on the same release page. That proof is the attestation: releases that ship `install.sh` also carry a signed record from GitHub that the file was built by this repository's `publish.yml` from that release's tag. `install.sh` and `mcp-recall update` check it whenever `gh` is installed and logged in, and they say plainly when they could not. To check a file yourself:
+A checksum match proves the download is complete and not corrupt. It does not prove where the binary came from, since the binary and `SHA256SUMS` sit side by side on the same release page. That proof is the attestation: releases that ship `install.sh` also carry a signed record from GitHub that the file was built by this repository's `publish.yml` from that release's tag. `install.sh` and `mcp-recall update` check it whenever `gh` is installed and logged in, and they say plainly when they could not. **Without `gh`, you get the checksum only**: anyone able to replace this repository's release files could replace both. Both tools also require the binary to report the release's own version, so a genuine older binary cannot be passed off as a newer release. The one-liner itself is only as safe as HTTPS to GitHub, as with any `curl | sh`. To check a file yourself:
 
 ```bash
 gh attestation verify mcp-recall-linux-x64 --repo sakebomb/mcp-recall \
   --cert-identity https://github.com/sakebomb/mcp-recall/.github/workflows/publish.yml@refs/tags/vX.Y.Z
 ```
 
-`RECALL_RELEASES_URL` points `install.sh` (https:// or file://) or `update` (https://, or http:// on localhost) at another copy of the releases, for testing. The checksum is still enforced, and the attestation is not checked, since such a copy has none.
+`RECALL_RELEASES_URL` points `install.sh` or `update` at a copy of the releases on this machine, for testing: an `http://localhost` URL, or a `file://` path for `install.sh`. Any other value is refused, since such a copy has no attestation and the check is skipped. The checksum is still enforced, and both print a warning.
 
 ### Size and macOS
 

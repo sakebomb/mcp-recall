@@ -15101,7 +15101,7 @@ __export(exports_update, {
   DEFAULT_RELEASES: () => DEFAULT_RELEASES
 });
 import { createHash as createHash5 } from "crypto";
-import { chmodSync, existsSync as existsSync7, realpathSync as realpathSync2, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "fs";
+import { chmodSync, existsSync as existsSync7, mkdtempSync as mkdtempSync2, realpathSync as realpathSync2, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "fs";
 import path5 from "path";
 function assetName(platform = process.platform, arch = process.arch) {
   const os5 = { linux: "linux", darwin: "darwin", win32: "windows" }[platform];
@@ -15131,40 +15131,65 @@ function compareVersions(a, b) {
     return 1;
   if (!y.pre)
     return -1;
-  return x.pre < y.pre ? -1 : 1;
+  const xs = x.pre.split(".");
+  const ys = y.pre.split(".");
+  for (let i = 0;i < Math.max(xs.length, ys.length); i++) {
+    const [p, q] = [xs[i], ys[i]];
+    if (p === undefined)
+      return -1;
+    if (q === undefined)
+      return 1;
+    if (p === q)
+      continue;
+    const numeric = /^\d+$/.test(p) && /^\d+$/.test(q);
+    return (numeric ? Number(p) < Number(q) : p < q) ? -1 : 1;
+  }
+  return 0;
 }
 function releasesBase(env = process.env) {
   const raw = env.RECALL_RELEASES_URL;
   if (!raw)
     return { base: DEFAULT_RELEASES, custom: false };
-  let url;
+  let url = null;
   try {
     url = new URL(raw);
-  } catch {
-    throw new UpdateError(`RECALL_RELEASES_URL is not a URL: ${raw}`);
-  }
-  const loopback = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  if (url.protocol !== "https:" && !loopback) {
-    throw new UpdateError(`RECALL_RELEASES_URL must start with https:// (or http:// on localhost): ${raw}`);
+  } catch {}
+  if (url?.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    throw new UpdateError(`RECALL_RELEASES_URL is for testing: an http://localhost URL, not ${raw}`);
   }
   return { base: raw.replace(/\/+$/, ""), custom: true };
 }
+async function request(url, fetchFn, ms, init = {}) {
+  try {
+    return await fetchFn(url, { ...init, signal: AbortSignal.timeout(ms) });
+  } catch (err) {
+    throw new UpdateError(`could not reach ${url}: ${err instanceof Error ? err.message : String(err)}. Nothing was changed.`);
+  }
+}
 async function latestTag(base, fetchFn = fetch) {
-  const res = await fetchFn(`${base}/latest`, { redirect: "manual" });
-  const tag = /\/tag\/([^/?#]+)$/.exec(res.headers.get("location") ?? "")?.[1];
+  const res = await request(`${base}/latest`, fetchFn, LOOKUP_TIMEOUT_MS, { redirect: "manual" });
+  const location = res.headers.get("location") ?? "";
+  const tag = /\/tag\/([^/?#]+)$/.exec(location)?.[1];
+  if (res.status >= 300 && res.status < 400 && !location.includes("/tag/")) {
+    throw new UpdateError(`no release found at ${base}/latest`);
+  }
   if (res.status < 300 || res.status >= 400 || !tag || !TAG.test(tag)) {
     throw new UpdateError(`could not read the latest release from ${base}/latest (HTTP ${res.status})`);
   }
   return tag;
 }
 async function download(url, fetchFn) {
-  const res = await fetchFn(url);
+  const res = await request(url, fetchFn, DOWNLOAD_TIMEOUT_MS);
   if (res.status === 404) {
     throw new UpdateError(`${url} is not there yet: the release may still be publishing. Retry in a few minutes.`);
   }
   if (!res.ok)
     throw new UpdateError(`download failed: HTTP ${res.status} for ${url}`);
-  return new Uint8Array(await res.arrayBuffer());
+  try {
+    return new Uint8Array(await res.arrayBuffer());
+  } catch (err) {
+    throw new UpdateError(`download of ${url} failed: ${err instanceof Error ? err.message : String(err)}. Nothing was changed.`);
+  }
 }
 function expectedSum(sums, file) {
   for (const line of sums.split(`
@@ -15196,9 +15221,10 @@ function ghAttestation(which = Bun.which, run = runQuiet) {
       `${SIGNER_WORKFLOW}@refs/tags/${tag}`,
       "--deny-self-hosted-runners"
     ]);
-    if (r.exitCode !== 0)
-      throw new UpdateError(`the attestation check failed; nothing was changed
+    if (r.exitCode !== 0) {
+      throw new UpdateError(`the attestation check failed (or gh could not reach GitHub); nothing was changed
 ${r.stderr.trim()}`);
+    }
     return { checked: true };
   };
 }
@@ -15213,13 +15239,19 @@ async function fetchChecked(d, tag) {
   d.out("Checksum matches SHA256SUMS");
   return bytes2;
 }
-function writeStaged(file, bytes2) {
+function stage(binDir, bytes2) {
+  let dir = null;
   try {
-    writeFileSync4(file, bytes2, { mode: 493 });
+    dir = mkdtempSync2(path5.join(binDir, ".mcp-recall-update-"));
+    const file = path5.join(dir, "mcp-recall");
+    writeFileSync4(file, bytes2, { mode: 493, flag: "wx" });
     chmodSync(file, 493);
+    return dir;
   } catch (err) {
+    if (dir)
+      rmSync4(dir, { recursive: true, force: true });
     const code = err.code ?? String(err);
-    throw new UpdateError(`cannot write to ${path5.dirname(file)} (${code}); nothing was changed. Re-run as a user who can write there, ` + `or reinstall into a directory you own: ${INSTALL_DOCS}`);
+    throw new UpdateError(`cannot write to ${binDir} (${code}); nothing was changed. Re-run as a user who can write there, ` + `or reinstall into a directory you own: ${INSTALL_DOCS}`);
   }
 }
 function checkAttestation(d, file, tag) {
@@ -15240,9 +15272,9 @@ async function updateBinary(d) {
   }
   d.out(`Updating mcp-recall ${d.current} \u2192 ${latest}`);
   const bytes2 = await fetchChecked(d, tag);
-  const staged = `${d.execPath}.new`;
+  const stageDir = stage(path5.dirname(d.execPath), bytes2);
+  const staged = path5.join(stageDir, "mcp-recall");
   try {
-    writeStaged(staged, bytes2);
     checkAttestation(d, staged, tag);
     const reported = d.runVersion(staged);
     if (reported !== latest) {
@@ -15250,7 +15282,7 @@ async function updateBinary(d) {
     }
     renameSync2(staged, d.execPath);
   } finally {
-    rmSync4(staged, { force: true });
+    rmSync4(stageDir, { recursive: true, force: true });
   }
   d.out(`Replaced ${d.execPath}`);
   const code = d.runInstall(d.execPath);
@@ -15319,14 +15351,14 @@ async function updateCommand(current) {
   }
   const { base, custom } = releasesBase();
   if (custom)
-    console.log(`Using release base ${base} (RECALL_RELEASES_URL)`);
+    console.error(`WARNING: RECALL_RELEASES_URL is set: updating from ${base}, with no attestation check`);
   const outcome = await updateBinary(liveDeps(current, asset, base, custom));
   if (outcome === "updated") {
     console.log(`
 Other Claude Code configs that registered this binary run the new version already. ` + "To refresh one's registration too: CLAUDE_CONFIG_DIR=<dir> mcp-recall install");
   }
 }
-var REPO = "sakebomb/mcp-recall", DEFAULT_RELEASES, SIGNER_WORKFLOW, INSTALL_DOCS, TAG, UpdateError, runQuiet = (cmd) => {
+var REPO = "sakebomb/mcp-recall", DEFAULT_RELEASES, SIGNER_WORKFLOW, INSTALL_DOCS, TAG, UpdateError, LOOKUP_TIMEOUT_MS = 30000, DOWNLOAD_TIMEOUT_MS, runQuiet = (cmd) => {
   const p = Bun.spawnSync(cmd, { stdout: "ignore", stderr: "pipe" });
   return { exitCode: p.exitCode ?? 1, stderr: p.stderr.toString() };
 };
@@ -15338,6 +15370,7 @@ var init_update = __esm(() => {
   TAG = /^v\d+\.\d+\.\d+$/;
   UpdateError = class UpdateError extends Error {
   };
+  DOWNLOAD_TIMEOUT_MS = 10 * 60000;
 });
 
 // src/discover/index.ts
@@ -16524,7 +16557,7 @@ Commands:
   uninstall            Remove hooks + MCP server (--agent NAME, --dry-run)
   status               Show current configuration and health
   update               Replace a standalone binary with the latest release's (checks it first)
-  stats               What has been summarized, and how much smaller, by tool
+  stats                What has been summarized, and how much smaller, by tool
     --all              Every project's store, not just this one
   statusline           One line for Claude Code's statusLine: today's calls and bytes kept out
   serve                Run the MCP server on stdio (Claude Code starts this)
