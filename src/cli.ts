@@ -10,7 +10,7 @@
  *   uninstall       — remove hooks + MCP server
  *   status          — show configuration and health
  *   update          — replace a standalone binary with the latest release's
- *   stats          — what has been summarized and how much it saved
+ *   stats           — what has been summarized and how much it saved
  *   statusline      — one line for Claude Code's statusLine setting
  *   serve           — run the MCP server on stdio (what Claude Code starts)
  *   gc              — reclaim disk from orphaned project databases
