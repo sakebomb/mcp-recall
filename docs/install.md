@@ -62,7 +62,15 @@ Link `bin/recall`, not `dist/cli.js`: the bundle is not executable and has no `#
 
 ## Option D — standalone binary (no Bun)
 
-One file runs the CLI, both hooks and the MCP server (`mcp-recall serve`), with no Bun or Node installed. Releases after 1.17.0 attach a binary for each platform and a `SHA256SUMS`:
+One file runs the CLI, both hooks and the MCP server (`mcp-recall serve`), with no Bun or Node installed. On Linux or macOS, one command installs it:
+
+```bash
+curl -fsSL https://github.com/sakebomb/mcp-recall/releases/latest/download/install.sh | sh
+```
+
+The script is short, so [read it](../install.sh) first if you like. It picks the binary for your OS and CPU and downloads it with the release's `SHA256SUMS`. It refuses to install on a checksum mismatch. When [`gh`](https://cli.github.com) is installed and logged in, it also checks the binary's attestation ([Verifying a download](#verifying-a-download)). Then it installs the binary as `~/.local/bin/mcp-recall` and runs `mcp-recall install`. To install somewhere else, set `RECALL_INSTALL_DIR`. Later, [`mcp-recall update`](#option-d--standalone-binary) upgrades the binary in place.
+
+Releases after 1.17.0 attach a binary for each platform and a `SHA256SUMS`. To install one by hand, or on Windows:
 
 | Platform | File |
 |---|---|
@@ -83,6 +91,19 @@ install -m 755 $F ~/.local/bin/mcp-recall
 The hooks and server use the binary's full path, so they work without `~/.local/bin` on your `PATH`. Add it to `PATH` only to type `mcp-recall` yourself.
 
 To build one from source instead: `bun run build:binary` (this platform) or `bun run build:binary --all`, into `dist/bin/`.
+
+### Verifying a download
+
+A checksum match proves the download is complete and not corrupt. It does not prove where the binary came from, since the binary and `SHA256SUMS` sit side by side on the same release page. That proof is the attestation: releases that ship `install.sh` also carry a signed record from GitHub that the file was built by this repository's `publish.yml` from that release's tag. `install.sh` and `mcp-recall update` check it whenever `gh` is installed and logged in, and they say plainly when they could not. To check a file yourself:
+
+```bash
+gh attestation verify mcp-recall-linux-x64 --repo sakebomb/mcp-recall \
+  --cert-identity https://github.com/sakebomb/mcp-recall/.github/workflows/publish.yml@refs/tags/vX.Y.Z
+```
+
+`RECALL_RELEASES_URL` points `install.sh` (https:// or file://) or `update` (https://, or http:// on localhost) at another copy of the releases, for testing. The checksum is still enforced, and the attestation is not checked, since such a copy has none.
+
+### Size and macOS
 
 A binary is 60–95 MB, since it carries the Bun runtime. Its bundled profiles are inside it, and are copied out once per version to `~/.local/share/mcp-recall/bundled-profiles/`. The hooks name the binary's path, so run `mcp-recall install` again if you move it. CI runs every binary on its own OS. The macOS binaries are not notarized: `curl` leaves them runnable, but Gatekeeper blocks one downloaded through a browser until you clear the quarantine flag with `xattr -d com.apple.quarantine ~/.local/bin/mcp-recall`.
 
@@ -178,7 +199,13 @@ mcp-recall install   # re-registers hooks with the new binary path
 
 ### Option D — standalone binary
 
-Download the new release's file over the old one, as in [Option D](#option-d--standalone-binary-no-bun) above, then run `mcp-recall install`. The hook paths stay the same unless the binary moved, but install also refreshes the Claude instructions block and the pi and OpenCode files when the new version changed them.
+```bash
+mcp-recall update
+```
+
+`update` finds the latest release and stops there if you already have it; it never installs an older version. Otherwise it downloads the binary and checks it the way `install.sh` does: the checksum, and the attestation when `gh` is available. It also checks that the new binary runs and reports the release's version. If any check fails, nothing changes. Then it replaces the binary in place and runs `mcp-recall install`. The hook paths stay the same, but install also refreshes the Claude instructions block and the pi and OpenCode files when the new version changed them. Another Claude Code config that registered the same binary runs the new version at once. Run `CLAUDE_CONFIG_DIR=<dir> mcp-recall install` there to refresh its registration as well.
+
+`update` needs to be able to write to the binary's directory. On Windows, a running binary cannot replace itself, so download the new file over the old one, as in [Option D](#option-d--standalone-binary-no-bun) above, then run `mcp-recall install`. Run from an npm, plugin or source install, `update` prints the command for that install instead.
 
 ### After updating
 

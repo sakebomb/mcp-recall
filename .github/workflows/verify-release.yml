@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: read
+  attestations: read
 
 jobs:
   resolve:
@@ -31,6 +32,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       base: ${{ steps.tag.outputs.base }}
+      attested: ${{ steps.tag.outputs.attested }}
     steps:
       # The input arrives via env, not `${{ }}` inside run:, so a crafted value
       # is data to bash rather than script text.
@@ -50,6 +52,13 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a release tag: $TAG"; exit 1; }
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          # Releases from #497 on ship install.sh and attest their assets; older ones do neither.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx install.sh; then
+            echo "attested=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "attested=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$TAG predates install.sh and attestations (#497); those checks are skipped"
+          fi
           echo "verifying $TAG from $BASE"
 
   binary:
@@ -96,6 +105,29 @@ jobs:
           else
             grep " $F\$" SHA256SUMS | sha256sum -c
           fi
+
+      # Built by publish.yml from this tag, as install.sh and `mcp-recall update` check.
+      - name: Attestation verifies
+        if: needs.resolve.outputs.attested == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify "$DL/$F" --repo "$GITHUB_REPOSITORY" --deny-self-hosted-runners \
+            --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/publish.yml@refs/tags/$TAG"
+
+      # The documented one-liner, verbatim, in an empty HOME. gh is logged in
+      # through GH_TOKEN, so the script must report the attestation as verified.
+      - name: One-line install.sh, with the attestation checked
+        if: runner.os != 'Windows' && needs.resolve.outputs.attested == 'true' && contains(needs.resolve.outputs.base, '/latest/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export HOME="$RUNNER_TEMP/oneline-home" && mkdir -p "$HOME"
+          out="$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh" | sh 2>&1)"
+          echo "$out"
+          echo "$out" | grep -q "attestation verified" || { echo "::error::install.sh did not verify the attestation"; exit 1; }
+          got="$("$HOME/.local/bin/mcp-recall" --version)"
+          [ "$got" = "${TAG#v}" ] || { echo "::error::install.sh installed $got, expected ${TAG#v}"; exit 1; }
 
       - name: Reports the release version
         run: |
