@@ -82,9 +82,25 @@ Release-morning steps:
 
 1. Dry-run the binaries job: `gh workflow run publish.yml --ref main`. It builds and smoke-tests every target, keeps them as a 7-day workflow artifact, and publishes nothing. Its binaries report `<version>-dryrun.<sha>`, so they cannot pass for a release.
 2. Open the release PR: bump `package.json` and both `plugin.json` files, date the `CHANGELOG.md` section, rebuild.
-3. After it merges, create the GitHub release `v<version>` (`gh release create --target` needs the full SHA). That runs `publish.yml`, which checks the tag matches `package.json`, stages the package on npm and attaches the binaries plus `SHA256SUMS`.
+3. After it merges, tag the merge commit with a signed tag, then create the GitHub release from that tag. Without a pushed tag, `gh release create` makes an unsigned one itself, so `--verify-tag` refuses to go on without yours:
+
+   ```bash
+   git checkout main && git pull --ff-only origin main
+   git tag -s v<version> -m "v<version>"      # signed with your commit-signing key
+   git tag -v v<version>                      # check it before pushing
+   git push origin v<version>
+   gh release create v<version> --verify-tag --title v<version> --notes-file <changelog section>
+   ```
+
+   `git config tag.gpgsign true` makes every `git tag -a` sign as well. The release runs `publish.yml`, which checks the tag matches `package.json` and stages the package on npm. It also attests the binaries and `install.sh` and attaches them with `SHA256SUMS`.
 4. Approve the staged version with 2FA: `npm stage list mcp-recall`, then `npm stage approve <stage-id>`, or approve it on npmjs.com. Nothing reaches npm until then. CI cannot approve, and the trusted publisher is stage-only, so CI cannot publish directly either.
-5. Verify from a real download: `gh workflow run verify-release.yml`. On each platform's own runner it downloads the release's binaries and checks them against `SHA256SUMS`, runs install Option D and the binary checks, and tests the macOS Gatekeeper workaround. It also installs the npm package in a clean project and checks its provenance. Run it after approval, since the npm job fails until the version is live.
+5. Verify from a real download: `gh workflow run verify-release.yml`. It checks that the release tag is signed. On each platform's own runner, it then:
+   - downloads the release's binaries and checks them against `SHA256SUMS`
+   - verifies their attestation
+   - runs the one-line `install.sh` and install Option D
+   - runs the binary checks and the macOS Gatekeeper workaround
+
+   It also installs the npm package in a clean project and checks its provenance. Run it after approval, since the npm job fails until the version is live.
 
 ## Contributing a profile
 

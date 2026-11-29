@@ -59,6 +59,22 @@ jobs:
             echo "attested=false" >> "$GITHUB_OUTPUT"
             echo "::notice::$TAG predates install.sh and attestations (#497); those checks are skipped"
           fi
+          # The tag must be an annotated tag GitHub verifies as signed (CONTRIBUTING,
+          # release step 3). Releases before 1.23.0 used unsigned tags.
+          REF="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')"
+          if [ "${REF%% *}" = tag ]; then
+            SIGNED="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/${REF#* }" --jq '.verification.verified')"
+          else
+            SIGNED=false
+          fi
+          if [ "$SIGNED" = true ]; then
+            echo "tag $TAG is signed"
+          elif [ "$(printf '%s\n' "${TAG#v}" 1.23.0 | sort -V | head -1)" = 1.23.0 ]; then
+            echo "::error::release tag $TAG is not a signed tag GitHub verifies"
+            exit 1
+          else
+            echo "::notice::$TAG predates signed release tags (1.23.0)"
+          fi
           echo "verifying $TAG from $BASE"
 
   binary:
