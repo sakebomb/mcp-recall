@@ -15082,6 +15082,297 @@ ${CLAUDE_MD_MARKER_END}`;
   AGENTS = ["claude", "pi", "opencode"];
 });
 
+// src/update/index.ts
+var exports_update = {};
+__export(exports_update, {
+  updateCommand: () => updateCommand,
+  updateBinary: () => updateBinary,
+  sha256: () => sha256,
+  releasesBase: () => releasesBase,
+  packageUpdateHint: () => packageUpdateHint,
+  latestTag: () => latestTag,
+  ghAttestation: () => ghAttestation,
+  expectedSum: () => expectedSum,
+  compareVersions: () => compareVersions,
+  assetName: () => assetName,
+  UpdateError: () => UpdateError,
+  SIGNER_WORKFLOW: () => SIGNER_WORKFLOW,
+  REPO: () => REPO,
+  DEFAULT_RELEASES: () => DEFAULT_RELEASES
+});
+import { createHash as createHash5 } from "crypto";
+import { chmodSync, existsSync as existsSync7, mkdtempSync as mkdtempSync2, realpathSync as realpathSync2, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "fs";
+import path5 from "path";
+function assetName(platform = process.platform, arch = process.arch) {
+  const os5 = { linux: "linux", darwin: "darwin", win32: "windows" }[platform];
+  if (!os5 || arch !== "x64" && arch !== "arm64")
+    return null;
+  if (os5 === "windows")
+    return arch === "x64" ? "mcp-recall-windows-x64.exe" : null;
+  return `mcp-recall-${os5}-${arch}`;
+}
+function compareVersions(a, b) {
+  const parse5 = (v) => {
+    const s = v.replace(/^v/, "");
+    const dash = s.indexOf("-");
+    const core2 = dash === -1 ? s : s.slice(0, dash);
+    return { nums: core2.split(".").map((n) => Number(n) || 0), pre: dash === -1 ? "" : s.slice(dash + 1) };
+  };
+  const x = parse5(a);
+  const y = parse5(b);
+  for (let i = 0;i < 3; i++) {
+    const d = (x.nums[i] ?? 0) - (y.nums[i] ?? 0);
+    if (d !== 0)
+      return Math.sign(d);
+  }
+  if (x.pre === y.pre)
+    return 0;
+  if (!x.pre)
+    return 1;
+  if (!y.pre)
+    return -1;
+  const xs = x.pre.split(".");
+  const ys = y.pre.split(".");
+  for (let i = 0;i < Math.max(xs.length, ys.length); i++) {
+    const [p, q] = [xs[i], ys[i]];
+    if (p === undefined)
+      return -1;
+    if (q === undefined)
+      return 1;
+    if (p === q)
+      continue;
+    const numeric = /^\d+$/.test(p) && /^\d+$/.test(q);
+    return (numeric ? Number(p) < Number(q) : p < q) ? -1 : 1;
+  }
+  return 0;
+}
+function releasesBase(env = process.env) {
+  const raw = env.RECALL_RELEASES_URL;
+  if (!raw)
+    return { base: DEFAULT_RELEASES, custom: false };
+  let url = null;
+  try {
+    url = new URL(raw);
+  } catch {}
+  if (url?.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    throw new UpdateError(`RECALL_RELEASES_URL is for testing: an http://localhost URL, not ${raw}`);
+  }
+  return { base: raw.replace(/\/+$/, ""), custom: true };
+}
+async function request(url, fetchFn, ms, init = {}) {
+  try {
+    return await fetchFn(url, { ...init, signal: AbortSignal.timeout(ms) });
+  } catch (err) {
+    throw new UpdateError(`could not reach ${url}: ${err instanceof Error ? err.message : String(err)}. Nothing was changed.`);
+  }
+}
+async function latestTag(base, fetchFn = fetch) {
+  const res = await request(`${base}/latest`, fetchFn, LOOKUP_TIMEOUT_MS, { redirect: "manual" });
+  const location = res.headers.get("location") ?? "";
+  const tag = /\/tag\/([^/?#]+)$/.exec(location)?.[1];
+  if (res.status >= 300 && res.status < 400 && !location.includes("/tag/")) {
+    throw new UpdateError(`no release found at ${base}/latest`);
+  }
+  if (res.status < 300 || res.status >= 400 || !tag || !TAG.test(tag)) {
+    throw new UpdateError(`could not read the latest release from ${base}/latest (HTTP ${res.status})`);
+  }
+  return tag;
+}
+async function download(url, fetchFn) {
+  const res = await request(url, fetchFn, DOWNLOAD_TIMEOUT_MS);
+  if (res.status === 404) {
+    throw new UpdateError(`${url} is not there yet: the release may still be publishing. Retry in a few minutes.`);
+  }
+  if (!res.ok)
+    throw new UpdateError(`download failed: HTTP ${res.status} for ${url}`);
+  try {
+    return new Uint8Array(await res.arrayBuffer());
+  } catch (err) {
+    throw new UpdateError(`download of ${url} failed: ${err instanceof Error ? err.message : String(err)}. Nothing was changed.`);
+  }
+}
+function expectedSum(sums, file) {
+  for (const line of sums.split(`
+`)) {
+    const m = /^([0-9a-f]{64}) [ *](.+)$/.exec(line.trim());
+    if (m && m[2] === file)
+      return m[1];
+  }
+  throw new UpdateError(`SHA256SUMS lists no ${file}; nothing was changed`);
+}
+function sha256(bytes2) {
+  return createHash5("sha256").update(bytes2).digest("hex");
+}
+function ghAttestation(which = Bun.which, run = runQuiet) {
+  return (file, tag) => {
+    const gh = which("gh");
+    if (!gh)
+      return { checked: false, reason: "gh is not installed (https://cli.github.com)" };
+    if (run([gh, "auth", "status"]).exitCode !== 0)
+      return { checked: false, reason: "gh is not logged in" };
+    const r = run([
+      gh,
+      "attestation",
+      "verify",
+      file,
+      "--repo",
+      REPO,
+      "--cert-identity",
+      `${SIGNER_WORKFLOW}@refs/tags/${tag}`,
+      "--deny-self-hosted-runners"
+    ]);
+    if (r.exitCode !== 0) {
+      throw new UpdateError(`the attestation check failed (or gh could not reach GitHub); nothing was changed
+${r.stderr.trim()}`);
+    }
+    return { checked: true };
+  };
+}
+async function fetchChecked(d, tag) {
+  const dir = `${d.base}/download/${tag}`;
+  const want = expectedSum(new TextDecoder().decode(await download(`${dir}/SHA256SUMS`, d.fetch)), d.asset);
+  const bytes2 = await download(`${dir}/${d.asset}`, d.fetch);
+  const got = sha256(bytes2);
+  if (got !== want) {
+    throw new UpdateError(`checksum mismatch for ${d.asset}: SHA256SUMS says ${want}, the download is ${got}. Nothing was changed.`);
+  }
+  d.out("Checksum matches SHA256SUMS");
+  return bytes2;
+}
+function stage(binDir, bytes2) {
+  let dir = null;
+  try {
+    dir = mkdtempSync2(path5.join(binDir, ".mcp-recall-update-"));
+    const file = path5.join(dir, "mcp-recall");
+    writeFileSync4(file, bytes2, { mode: 493, flag: "wx" });
+    chmodSync(file, 493);
+    return dir;
+  } catch (err) {
+    if (dir)
+      rmSync4(dir, { recursive: true, force: true });
+    const code = err.code ?? String(err);
+    throw new UpdateError(`cannot write to ${binDir} (${code}); nothing was changed. Re-run as a user who can write there, ` + `or reinstall into a directory you own: ${INSTALL_DOCS}`);
+  }
+}
+function checkAttestation(d, file, tag) {
+  if (d.custom) {
+    d.out("Attestation not checked: RECALL_RELEASES_URL is set");
+    return;
+  }
+  const a = d.verifyAttestation(file, tag);
+  d.out(a.checked ? `Attestation verified: built by ${REPO}'s publish.yml from ${tag}` : `Attestation not checked: ${a.reason}. The checksum was.`);
+}
+async function updateBinary(d) {
+  const tag = await latestTag(d.base, d.fetch);
+  const latest = tag.slice(1);
+  const order = compareVersions(latest, d.current);
+  if (order <= 0) {
+    d.out(order === 0 ? `mcp-recall ${d.current} is the latest release.` : `mcp-recall ${d.current} is newer than the latest release (${latest}); not downgrading.`);
+    return "current";
+  }
+  d.out(`Updating mcp-recall ${d.current} \u2192 ${latest}`);
+  const bytes2 = await fetchChecked(d, tag);
+  const stageDir = stage(path5.dirname(d.execPath), bytes2);
+  const staged = path5.join(stageDir, "mcp-recall");
+  try {
+    checkAttestation(d, staged, tag);
+    const reported = d.runVersion(staged);
+    if (reported !== latest) {
+      throw new UpdateError(`the downloaded binary reports ${reported ?? "nothing"}, expected ${latest}; nothing was changed`);
+    }
+    renameSync2(staged, d.execPath);
+  } finally {
+    rmSync4(stageDir, { recursive: true, force: true });
+  }
+  d.out(`Replaced ${d.execPath}`);
+  const code = d.runInstall(d.execPath);
+  if (code !== 0)
+    throw new UpdateError(`the new binary is in place, but \`mcp-recall install\` exited ${code}; run it again`);
+  return "updated";
+}
+function gitRoot(dir) {
+  for (let d = dir;; d = path5.dirname(d)) {
+    if (existsSync7(path5.join(d, ".git")))
+      return d;
+    if (path5.dirname(d) === d)
+      return null;
+  }
+}
+function packageUpdateHint(modulePath) {
+  const runner = ephemeralRunner(modulePath);
+  if (runner) {
+    return [
+      `This copy runs through ${runner}, which fetches the latest version each time.`,
+      "A Claude Code plugin install updates with: claude plugin update mcp-recall@mcp-recall"
+    ];
+  }
+  if (/[\\/]node_modules[\\/]/.test(modulePath)) {
+    return [
+      "mcp-recall was installed from npm. Update it with:",
+      "  bun update -g mcp-recall && mcp-recall install    # or: npm i -g mcp-recall@latest"
+    ];
+  }
+  const root = gitRoot(path5.dirname(modulePath));
+  if (!root)
+    return [`Could not tell how mcp-recall was installed; see ${INSTALL_DOCS.replace(/#.*/, "")}`];
+  const r = shellWord(root);
+  return [
+    "mcp-recall runs from a source checkout. Update it with:",
+    `  git -C ${r} pull && (cd ${r} && bun install && bun run build) && mcp-recall install`
+  ];
+}
+function liveDeps(current, asset, base, custom) {
+  return {
+    current,
+    asset,
+    base,
+    custom,
+    execPath: realpathSync2(process.execPath),
+    fetch,
+    verifyAttestation: ghAttestation(),
+    runVersion: (bin) => {
+      const p = Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "ignore", timeout: 60000 });
+      return p.exitCode === 0 ? p.stdout.toString().trim() : null;
+    },
+    runInstall: (bin) => Bun.spawnSync([bin, "install"], { stdio: ["inherit", "inherit", "inherit"] }).exitCode ?? 1,
+    out: (line) => console.log(line)
+  };
+}
+async function updateCommand(current) {
+  if (!isStandaloneBinary()) {
+    for (const line of packageUpdateHint(import.meta.path))
+      console.log(line);
+    return;
+  }
+  const asset = assetName();
+  if (process.platform === "win32" || !asset) {
+    console.log(`\`mcp-recall update\` cannot replace this binary in place. Download the new one: ${INSTALL_DOCS}`);
+    return;
+  }
+  const { base, custom } = releasesBase();
+  if (custom)
+    console.error(`WARNING: RECALL_RELEASES_URL is set: updating from ${base}, with no attestation check`);
+  const outcome = await updateBinary(liveDeps(current, asset, base, custom));
+  if (outcome === "updated") {
+    console.log(`
+Other Claude Code configs that registered this binary run the new version already. ` + "To refresh one's registration too: CLAUDE_CONFIG_DIR=<dir> mcp-recall install");
+  }
+}
+var REPO = "sakebomb/mcp-recall", DEFAULT_RELEASES, SIGNER_WORKFLOW, INSTALL_DOCS, TAG, UpdateError, LOOKUP_TIMEOUT_MS = 30000, DOWNLOAD_TIMEOUT_MS, runQuiet = (cmd) => {
+  const p = Bun.spawnSync(cmd, { stdout: "ignore", stderr: "pipe" });
+  return { exitCode: p.exitCode ?? 1, stderr: p.stderr.toString() };
+};
+var init_update = __esm(() => {
+  init_install();
+  DEFAULT_RELEASES = `https://github.com/${REPO}/releases`;
+  SIGNER_WORKFLOW = `https://github.com/${REPO}/.github/workflows/publish.yml`;
+  INSTALL_DOCS = `https://github.com/${REPO}/blob/main/docs/install.md#option-d--standalone-binary-no-bun`;
+  TAG = /^v\d+\.\d+\.\d+$/;
+  UpdateError = class UpdateError extends Error {
+  };
+  DOWNLOAD_TIMEOUT_MS = 10 * 60000;
+});
+
 // src/discover/index.ts
 var exports_discover = {};
 __export(exports_discover, {
@@ -15094,7 +15385,7 @@ __export(exports_discover, {
   DEFAULT_LIMIT: () => DEFAULT_LIMIT
 });
 import { Database as Database4 } from "bun:sqlite";
-import { existsSync as existsSync7, readdirSync as readdirSync6 } from "fs";
+import { existsSync as existsSync8, readdirSync as readdirSync6 } from "fs";
 import { join as join11 } from "path";
 function hasHandlerColumn(db) {
   const cols = db.prepare(`PRAGMA table_info(stored_outputs)`).all();
@@ -15155,10 +15446,10 @@ function mergeReports(reports) {
 function storeFiles(all, cwd = process.cwd()) {
   if (!all) {
     const file = defaultDbPath(getProjectKey(cwd));
-    return existsSync7(file) ? [file] : [];
+    return existsSync8(file) ? [file] : [];
   }
   const dir = dataDir();
-  if (!existsSync7(dir))
+  if (!existsSync8(dir))
     return [];
   return readdirSync6(dir).filter((n) => n.endsWith(".db")).map((n) => join11(dir, n));
 }
@@ -15468,9 +15759,9 @@ __export(exports_statusline, {
   STDIN_TIMEOUT_MS: () => STDIN_TIMEOUT_MS
 });
 import { Database as Database6 } from "bun:sqlite";
-import { existsSync as existsSync8 } from "fs";
+import { existsSync as existsSync9 } from "fs";
 function readDayTotals(file, projectKey, day) {
-  if (!existsSync8(file))
+  if (!existsSync9(file))
     return NO_CALLS;
   let db = null;
   try {
@@ -16265,6 +16556,7 @@ Commands:
     --dry-run          Show what would change; write nothing
   uninstall            Remove hooks + MCP server (--agent NAME, --dry-run)
   status               Show current configuration and health
+  update               Replace a standalone binary with the latest release's (checks it first)
   stats                What has been summarized, and how much smaller, by tool
     --all              Every project's store, not just this one
   statusline           One line for Claude Code's statusLine: today's calls and bytes kept out
@@ -16324,7 +16616,7 @@ _mcp_recall() {
   COMPREPLY=()
   cur="\${COMP_WORDS[COMP_CWORD]}"
 
-  local commands="install uninstall status stats statusline gc discover profiles learn import completions --help --version"
+  local commands="install uninstall status update stats statusline gc discover profiles learn import completions --help --version"
   local profiles_cmds="list install update remove available info seed feed check retrain test"
 
   if [[ \${COMP_CWORD} -eq 1 ]]; then
@@ -16410,6 +16702,7 @@ _mcp_recall() {
         'install:register hooks and MCP server in Claude Code'
         'uninstall:remove hooks and MCP server'
         'status:show current configuration and health'
+        'update:replace a standalone binary with the latest release'
         'stats:what has been summarized and how much it saved'
         'statusline:one line for the Claude Code status line'
         'gc:reclaim disk from orphaned project databases'
@@ -16442,7 +16735,7 @@ function fishCompletion() {
   return `# mcp-recall fish completions
 # Save to: mcp-recall completions fish > ~/.config/fish/completions/mcp-recall.fish
 
-set -l commands install uninstall status stats statusline gc discover profiles learn import completions
+set -l commands install uninstall status update stats statusline gc discover profiles learn import completions
 
 # Top-level commands
 complete -c mcp-recall -f -n "not __fish_seen_subcommand_from $commands" \\
@@ -16451,6 +16744,8 @@ complete -c mcp-recall -f -n "not __fish_seen_subcommand_from $commands" \\
   -a uninstall -d "Remove hooks and MCP server"
 complete -c mcp-recall -f -n "not __fish_seen_subcommand_from $commands" \\
   -a status -d "Show current configuration and health"
+complete -c mcp-recall -f -n "not __fish_seen_subcommand_from $commands" \\
+  -a update -d "Replace a standalone binary with the latest release"
 complete -c mcp-recall -f -n "not __fish_seen_subcommand_from $commands" \\
   -a stats -d "What has been summarized and how much it saved"
 complete -c mcp-recall -f -n "not __fish_seen_subcommand_from $commands" \\
@@ -16573,6 +16868,18 @@ async function main() {
   if (subcommand === "status") {
     const { statusCommand: statusCommand2 } = await Promise.resolve().then(() => (init_install(), exports_install));
     await statusCommand2();
+    process.exit(0);
+  }
+  if (subcommand === "update") {
+    const { updateCommand: updateCommand2, UpdateError: UpdateError2 } = await Promise.resolve().then(() => (init_update(), exports_update));
+    try {
+      await updateCommand2(await getVersion());
+    } catch (err) {
+      if (!(err instanceof UpdateError2))
+        throw err;
+      console.error(`mcp-recall update: ${err.message}`);
+      process.exit(1);
+    }
     process.exit(0);
   }
   if (subcommand === "stats") {

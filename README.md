@@ -64,7 +64,7 @@ Using an agent that isn't listed? Say so in [#473](https://github.com/sakebomb/m
 
 ## Quick start
 
-You need [Claude Code](https://claude.ai/claude-code) and [Bun](https://bun.sh) (`curl -fsSL https://bun.sh/install | bash`). To run without Bun, use the [standalone binary](docs/install.md#option-d--standalone-binary-no-bun).
+You need [Claude Code](https://claude.ai/claude-code) and [Bun](https://bun.sh) (`curl -fsSL https://bun.sh/install | bash`). To run without Bun, install the [standalone binary](docs/install.md#option-d--standalone-binary-no-bun) with one command: `curl -fsSL https://github.com/sakebomb/mcp-recall/releases/latest/download/install.sh | sh`.
 
 **1. Install.**
 
@@ -216,6 +216,7 @@ mcp-recall works out of the box. To customize it, create `~/.config/mcp-recall/c
 mcp-recall install              # register hooks + MCP server in Claude Code
 mcp-recall uninstall            # remove hooks + MCP server
 mcp-recall status               # report install health, run a hook self-test, show store size
+mcp-recall update               # upgrade a standalone binary in place, after checking it
 mcp-recall stats [--all]        # what has been summarized, and how much smaller, by tool
 mcp-recall statusline           # one line for Claude Code's status line: today's calls and bytes kept out
 mcp-recall serve                # run the MCP server on stdio (Claude Code starts it)
@@ -227,7 +228,7 @@ mcp-recall import <file>        # restore items from a recall__export dump
 mcp-recall completions <shell>  # print a bash / zsh / fish completion script
 ```
 
-`mcp-recall --help` lists every subcommand. Update with `bun update -g mcp-recall && mcp-recall install`.
+`mcp-recall --help` lists every subcommand. Update with `bun update -g mcp-recall && mcp-recall install`, or `mcp-recall update` for the standalone binary.
 
 Each project gets its own SQLite database under `~/.local/share/mcp-recall/`. `mcp-recall gc` is a dry run by default and never deletes a database whose project might still exist. Shell completions: `mcp-recall completions zsh > ~/.zfunc/_mcp-recall`.
 

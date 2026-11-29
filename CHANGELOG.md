@@ -37,6 +37,24 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
   your user-scope MCP servers by whether a handler or profile covers some of
   their tools, or says to expect savings mainly on large Bash output when there
   are none. The check is offline.
+- **One-line install and `mcp-recall update` for the standalone binary**
+  ([#497](https://github.com/sakebomb/mcp-recall/issues/497)). On Linux and macOS,
+  `curl -fsSL https://github.com/sakebomb/mcp-recall/releases/latest/download/install.sh | sh`
+  picks the right binary, checks it, installs it to `~/.local/bin` and runs
+  `mcp-recall install`. `mcp-recall update` upgrades a binary install in place
+  and never downgrades. Both refuse a checksum mismatch, and both refuse a
+  binary that does not run or whose version is not the release's. If any
+  check fails, nothing changes.
+  Run from an npm, plugin or source install, `update` prints the command that
+  updates that install.
+- **Release binaries carry a build-provenance attestation**
+  ([#497](https://github.com/sakebomb/mcp-recall/issues/497)). A checksum only
+  catches a corrupt download, since it sits beside the binary on the same page.
+  The attestation is a signed record that the file was built by this
+  repository's `publish.yml` from the release's tag. `install.sh` and `update`
+  check it when `gh` is installed and logged in, and say when they could not.
+  `docs/install.md` gives the `gh attestation verify` command. The release job
+  that signs and uploads runs no code from the repository.
 
 ### Fixed
 

@@ -9,6 +9,7 @@
  *   install         — register hooks + MCP server in Claude Code
  *   uninstall       — remove hooks + MCP server
  *   status          — show configuration and health
+ *   update          — replace a standalone binary with the latest release's
  *   stats           — what has been summarized and how much it saved
  *   statusline      — one line for Claude Code's statusLine setting
  *   serve           — run the MCP server on stdio (what Claude Code starts)
@@ -43,6 +44,7 @@ Commands:
     --dry-run          Show what would change; write nothing
   uninstall            Remove hooks + MCP server (--agent NAME, --dry-run)
   status               Show current configuration and health
+  update               Replace a standalone binary with the latest release's (checks it first)
   stats                What has been summarized, and how much smaller, by tool
     --all              Every project's store, not just this one
   statusline           One line for Claude Code's statusLine: today's calls and bytes kept out
@@ -104,7 +106,7 @@ _mcp_recall() {
   COMPREPLY=()
   cur="\${COMP_WORDS[COMP_CWORD]}"
 
-  local commands="install uninstall status stats statusline gc discover profiles learn import completions --help --version"
+  local commands="install uninstall status update stats statusline gc discover profiles learn import completions --help --version"
   local profiles_cmds="list install update remove available info seed feed check retrain test"
 
   if [[ \${COMP_CWORD} -eq 1 ]]; then
@@ -191,6 +193,7 @@ _mcp_recall() {
         'install:register hooks and MCP server in Claude Code'
         'uninstall:remove hooks and MCP server'
         'status:show current configuration and health'
+        'update:replace a standalone binary with the latest release'
         'stats:what has been summarized and how much it saved'
         'statusline:one line for the Claude Code status line'
         'gc:reclaim disk from orphaned project databases'
@@ -224,7 +227,7 @@ function fishCompletion(): string {
   return `# mcp-recall fish completions
 # Save to: mcp-recall completions fish > ~/.config/fish/completions/mcp-recall.fish
 
-set -l commands install uninstall status stats statusline gc discover profiles learn import completions
+set -l commands install uninstall status update stats statusline gc discover profiles learn import completions
 
 # Top-level commands
 complete -c mcp-recall -f -n "not __fish_seen_subcommand_from \$commands" \\
@@ -233,6 +236,8 @@ complete -c mcp-recall -f -n "not __fish_seen_subcommand_from \$commands" \\
   -a uninstall -d "Remove hooks and MCP server"
 complete -c mcp-recall -f -n "not __fish_seen_subcommand_from \$commands" \\
   -a status -d "Show current configuration and health"
+complete -c mcp-recall -f -n "not __fish_seen_subcommand_from \$commands" \\
+  -a update -d "Replace a standalone binary with the latest release"
 complete -c mcp-recall -f -n "not __fish_seen_subcommand_from \$commands" \\
   -a stats -d "What has been summarized and how much it saved"
 complete -c mcp-recall -f -n "not __fish_seen_subcommand_from \$commands" \\
@@ -370,6 +375,18 @@ export async function main(): Promise<void> {
   if (subcommand === "status") {
     const { statusCommand } = await import("./install/index");
     await statusCommand();
+    process.exit(0);
+  }
+
+  if (subcommand === "update") {
+    const { updateCommand, UpdateError } = await import("./update/index");
+    try {
+      await updateCommand(await getVersion());
+    } catch (err) {
+      if (!(err instanceof UpdateError)) throw err;
+      console.error(`mcp-recall update: ${err.message}`);
+      process.exit(1);
+    }
     process.exit(0);
   }
 

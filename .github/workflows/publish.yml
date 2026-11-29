@@ -71,20 +71,20 @@ jobs:
       - name: Stage for approval
         run: npm stage publish --provenance --access public
 
-  # Standalone binaries attached to the release (#361). A separate job so the
-  # npm job keeps contents: read and this one never sees the OIDC token that
-  # stages to npm; it runs only after staging succeeded, so a failed release
-  # gets no binaries. The binaries are attached before the npm version is
-  # approved, so the release page can lead npm by the time approval takes. On a
-  # dry run publish is skipped, which would skip this job too without the
-  # explicit condition.
+  # Standalone binaries (#361), built here and attached by the attach job. A
+  # separate job so it never sees the OIDC token that stages to npm, and it
+  # holds no write permission at all: it runs the repo's build and tests. It
+  # runs only after staging succeeded, so a failed release gets no binaries.
+  # The binaries are attached before the npm version is approved, so the
+  # release page can lead npm by the time approval takes. On a dry run publish
+  # is skipped, which would skip this job too without the explicit condition.
   binaries:
     name: Standalone binaries
     needs: publish
     if: ${{ !cancelled() && (needs.publish.result == 'success' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v6
 
@@ -126,20 +126,53 @@ jobs:
       - name: Exercise the linux-x64 binary before attaching anything
         run: bash scripts/packaged-cli-smoke.sh --binary dist/bin/mcp-recall-linux-x64
 
-      - name: Keep binaries and checksums as a workflow artifact (dry run)
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v7
+      - name: install.sh and update against the linux-x64 binary
+        run: bash scripts/install-sh-smoke.sh dist/bin/mcp-recall-linux-x64
+
+      # What the attach job publishes (#497); on a dry run, the result to inspect.
+      - name: Keep binaries, checksums and install.sh as a workflow artifact
+        run: cp install.sh dist/bin/install.sh
+      - uses: actions/upload-artifact@v7
         with:
           name: standalone-binaries
           path: |
             dist/bin/mcp-recall-*
             dist/bin/SHA256SUMS
+            dist/bin/install.sh
           if-no-files-found: error
           retention-days: 7
 
-      - name: Attach binaries and checksums to the release
-        if: github.event_name == 'release'
+  # Attests the binaries and install.sh, then attaches them to the release
+  # (#497). This job holds id-token: write, and npm's trusted publisher accepts
+  # an OIDC token from any job in this workflow, so it runs no code from the
+  # repository: no checkout, only the artifact download, the attestation action
+  # and `gh release upload`. Attesting before uploading means no release asset
+  # exists without its attestation, which install.sh and `mcp-recall update`
+  # verify with `gh attestation verify` pinned to publish.yml at a release tag.
+  attach:
+    name: Attest and attach
+    needs: binaries
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # gh release upload
+      id-token: write      # sign the attestation
+      attestations: write  # store it
+    # Pinned to commits, not tags: a retagged action here could mint the token.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: standalone-binaries
+          path: dist
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/mcp-recall-*
+            dist/install.sh
+
+      - name: Attach binaries, checksums and install.sh to the release
         env:
           TAG: ${{ github.event.release.tag_name }}
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/bin/mcp-recall-* dist/bin/SHA256SUMS --clobber
+        run: gh release upload "$TAG" dist/mcp-recall-* dist/SHA256SUMS dist/install.sh --clobber --repo "$GITHUB_REPOSITORY"

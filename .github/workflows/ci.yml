@@ -200,3 +200,9 @@ jobs:
 
       - name: Exercise the binary without Bun on PATH
         run: bash scripts/packaged-cli-smoke.sh --binary "dist/bin/${{ matrix.file }}"
+
+      # install.sh and `mcp-recall update` with this binary against a local copy
+      # of a release (#497). update does not replace a Windows binary in place.
+      - name: install.sh and update against a local release
+        if: runner.os != 'Windows'
+        run: bash scripts/install-sh-smoke.sh "dist/bin/${{ matrix.file }}"

@@ -120,6 +120,8 @@ Every path below has a sensible default; override only when you need to relocate
 | `RECALL_USER_PROFILES_PATH` | User profile directory | `~/.config/mcp-recall/profiles/` |
 | `RECALL_COMMUNITY_PROFILES_PATH` | Installed community profile directory | `~/.local/share/mcp-recall/profiles/community/` |
 | `RECALL_BUNDLED_PROFILES_PATH` | Built-in profile directory | the installed package's own `profiles/` directory |
+| `RECALL_RELEASES_URL` | Where `install.sh` and `mcp-recall update` fetch releases. For testing only: an `http://localhost` URL or a `file://` path. The checksum is still checked; the attestation is not ([details](install.md#verifying-a-download)) | `https://github.com/sakebomb/mcp-recall/releases` |
+| `RECALL_INSTALL_DIR` | Where `install.sh` puts the binary (an absolute path) | `~/.local/bin` |
 
 ## Session days
 
