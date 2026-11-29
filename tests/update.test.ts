@@ -237,7 +237,7 @@ describe("releasesBase", () => {
   });
   test("rejects an override that points at another host, even over https", () => {
     // The override turns the attestation off, so it must not reach the network.
-    for (const raw of ["https://example.com/r", "http://example.com/r", "file:///tmp/r", "not a url", "http://127.0.0.1.evil.com/r"]) {
+    for (const raw of ["https://example.com/r", "http://example.com/r", "file:///tmp/r", "not a url", "http://127.0.0.1.evil.com/r", "http://localhost:x@evil.example/r"]) {
       expect(() => releasesBase({ RECALL_RELEASES_URL: raw })).toThrow(UpdateError);
     }
   });

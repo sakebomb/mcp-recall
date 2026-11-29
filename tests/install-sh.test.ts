@@ -131,7 +131,10 @@ describe.skipIf(process.platform === "win32" || !ASSET)("install.sh", () => {
 
   test("rejects a release base on another host, even over https", () => {
     // The override turns the attestation off, so it must not reach the network.
-    for (const base of ["https://example.com/releases", "http://example.com/releases", "http://localhost.evil.com/r"]) {
+    for (const base of [
+      "https://example.com/releases", "http://example.com/releases", "http://localhost.evil.com/r",
+      "http://localhost:x@evil.example/releases", "http://127.0.0.1:1@evil.example/releases",
+    ]) {
       const r = run({ RECALL_RELEASES_URL: base });
       expect(r.code).not.toBe(0);
       expect(r.out).toContain("RECALL_RELEASES_URL is for testing");

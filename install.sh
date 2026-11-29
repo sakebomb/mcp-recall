@@ -59,6 +59,8 @@ release_base() {
     return
   fi
   case "$RECALL_RELEASES_URL" in
+    # http://localhost:x@evil.example/ names evil.example: no userinfo allowed.
+    *@*) die "RECALL_RELEASES_URL is for testing: a file:// path or an http://localhost URL, not $RECALL_RELEASES_URL" ;;
     file://* | http://127.0.0.1:* | http://127.0.0.1/* | http://localhost:* | http://localhost/*) ;;
     *) die "RECALL_RELEASES_URL is for testing: a file:// path or an http://localhost URL, not $RECALL_RELEASES_URL" ;;
   esac
@@ -122,11 +124,13 @@ check_attestation() {
 }
 
 # Staged beside the target, then renamed, so a copy in use is never half-written.
+# mktemp creates the staging file itself, so nothing planted there is followed.
 place() {
   mkdir -p "$2" &&
-    cp "$1" "$2/.mcp-recall.new" &&
-    chmod 755 "$2/.mcp-recall.new" &&
-    mv -f "$2/.mcp-recall.new" "$2/mcp-recall"
+    staged=$(mktemp "$2/.mcp-recall.XXXXXX") &&
+    cp "$1" "$staged" &&
+    chmod 755 "$staged" &&
+    mv -f "$staged" "$2/mcp-recall"
 }
 
 warn_if_shadowed() {
@@ -179,7 +183,7 @@ main() {
   fi
 
   if ! place "$tmp/$asset" "$dir"; then
-    rm -f "$dir/.mcp-recall.new" 2>/dev/null || true
+    if [ -n "${staged:-}" ]; then rm -f "$staged" 2>/dev/null || true; fi
     die "cannot write to $dir; set RECALL_INSTALL_DIR to a directory you own"
   fi
   say "installed mcp-recall $version as $dir/mcp-recall"
