@@ -6,6 +6,8 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
 
 ## [Unreleased]
 
+## [1.23.0] — 2026-12-03
+
 ### Added
 
 - **`mcp-recall stats`** ([#495](https://github.com/sakebomb/mcp-recall/issues/495)).
@@ -1355,7 +1357,8 @@ Ten `recall__*` tools available in every Claude session:
 
 ---
 
-[Unreleased]: https://github.com/sakebomb/mcp-recall/compare/v1.22.0...HEAD
+[Unreleased]: https://github.com/sakebomb/mcp-recall/compare/v1.23.0...HEAD
+[1.23.0]: https://github.com/sakebomb/mcp-recall/compare/v1.22.0...v1.23.0
 [1.22.0]: https://github.com/sakebomb/mcp-recall/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/sakebomb/mcp-recall/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/sakebomb/mcp-recall/compare/v1.19.0...v1.20.0
