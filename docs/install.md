@@ -226,6 +226,26 @@ mcp-recall profiles update
 
 `mcp-recall uninstall` removes the MCP server entry, both hooks and the `CLAUDE.md` block, and pi's extension folder and OpenCode's two plugin files when they are there (`--agent` limits it to the agents you name, `--dry-run` lists what it would remove). Neither it nor `claude plugin uninstall` touches your stored output (`~/.local/share/mcp-recall/`) or your config (`~/.config/mcp-recall/`); delete those folders too to remove everything.
 
+## Running alongside other tools that rewrite output
+
+Other tools can register a PostToolUse hook that also replaces Bash or MCP output, such as context-mode and rtk's optional pipeline. When two hooks both replace one tool call's output, Claude Code runs them in parallel, each on the original output, and Claude gets the replacement from **whichever finishes last**. The other is discarded. Which one that is varies with the output and the machine, so Claude may get either tool's summary from one call to the next.
+
+`mcp-recall status` lists every other PostToolUse hook whose matcher covers Bash or MCP tools, from your user `settings.json` and from enabled plugins, with where each is registered. It does not run them, so it cannot tell whether one rewrites output or only reads it, such as a logger. A hook registered in a project's settings is not listed.
+
+To avoid the race, give each kind of output one owner:
+
+- **To leave some output to the other tool**, add it to mcp-recall's denylist. Its output then passes through mcp-recall untouched and is not stored:
+
+  ```toml
+  # ~/.config/mcp-recall/config.toml
+  [denylist]
+  additional = ["Bash"]            # or one server's tools: "mcp__github__*"
+  ```
+
+- **To leave it to mcp-recall**, turn off the other tool's output replacement for that kind of output, in its own settings. For rtk, that setting is below.
+
+---
+
 ## Running alongside rtk
 
 [rtk](https://github.com/rtk-ai/rtk)'s default hook rewrites a Bash command before it runs (`cat f` → `rtk read f`, `git diff` → `rtk git diff`), so mcp-recall sees rtk's output, not the command's. Checked with rtk 1.3.0:

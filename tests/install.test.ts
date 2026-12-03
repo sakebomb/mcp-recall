@@ -542,6 +542,12 @@ describe("shellWords", () => {
       expect(shellWords(`bun ${shellWord(p)} session-start`)).toEqual(["bun", p, "session-start"]);
     }
   });
+
+  it("reads double-quoted words as other tools' hooks write them", () => {
+    expect(shellWords(`node "/opt/a b/hook.mjs" --agent claude-code`)).toEqual(["node", "/opt/a b/hook.mjs", "--agent", "claude-code"]);
+    expect(shellWords(`x "a\\"b\\\\c\\n"`)).toEqual(["x", `a"b\\c\\n`]);
+    expect(shellWords(`x "unterminated`)).toEqual(["x"]);
+  });
 });
 
 describe("status checks the launch that is registered, not its own (#364)", () => {
@@ -621,7 +627,10 @@ describe("status checks the launch that is registered, not its own (#364)", () =
     await writeJsonFile(settingsPath, settings);
     const out = await statusOf(npm);
     expect(out).toContain("Installation: installed");
-    expect(out).not.toContain("/gone/notify");
+    // Its files are not checked as recall's; it is only listed as another hook on the same output (#521).
+    const [install, others] = out.split("Other PostToolUse hooks");
+    expect(install).not.toContain("/gone/notify");
+    expect(others).toContain("/gone/notify post-tool-use (Bash, MCP; could not tell whether it replaces output)");
   });
 
   it("is stale when the registered bun itself is gone", async () => {

@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { deliveredText, runHookCommand, selfTestPayload, syntheticGitLog, type HookRun } from "./self-test";
+import { matcherCovers } from "./cotenants";
 
 export type RtkOverlap =
   | { kind: "none" }
@@ -23,18 +24,10 @@ export type HookRunner = (
   command: string, payload: string, cwd: string, env: Record<string, string>,
 ) => Promise<HookRun | "timeout">;
 
-/** Claude Code's matcher rules (hooks docs, "Matcher patterns"). */
-export function matcherCoversBash(matcher: unknown): boolean {
-  if (matcher === undefined || matcher === "" || matcher === "*") return true;
-  if (typeof matcher !== "string") return false;
-  if (/^[A-Za-z0-9_\-\s,|]*$/.test(matcher)) {
-    return matcher.split(/[|,]/).some((name) => name.trim() === "Bash");
-  }
-  try { return new RegExp(matcher).test("Bash"); } catch { return false; }
-}
+export const matcherCoversBash = (matcher: unknown): boolean => matcherCovers(matcher, "Bash");
 
 /** `rtk hook <agent>`, with rtk named bare, by path or quoted. */
-const RTK_HOOK = /(?:^|[\s/"'])rtk["']?\s+hook\b/;
+export const RTK_HOOK = /(?:^|[\s/"'])rtk["']?\s+hook\b/;
 
 /** The commands of rtk's hooks among PostToolUse entries that Claude Code runs on Bash output. */
 export function rtkBashPostToolUseCommands(entries: unknown): string[] {
