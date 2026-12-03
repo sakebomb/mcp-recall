@@ -1,25 +1,33 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
 import os from "os";
 import path from "path";
 import {
   assetName, compareVersions, expectedSum, ghAttestation, latestTag, packageUpdateHint, releasesBase,
-  sha256, updateBinary, UpdateError, type UpdateDeps,
+  RELEASE_PUBLIC_KEY, sha256, signedComment, updateBinary, UpdateError, type UpdateDeps,
 } from "../src/update/index";
+import { verifyMinisign } from "../src/update/signature";
+import { minisignKey } from "./minisign-key";
 
 const ASSET = "mcp-recall-linux-x64";
 const OLD = "#!/bin/sh\necho 1.0.0\n";
 const NEW = "#!/bin/sh\necho 2.0.0\n";
 
-/** A stand-in for GitHub's release URLs: /latest redirects to the tag, /download/<tag>/<file> serves files. */
-function releaseServer(opts: { tag?: string; files?: Record<string, string> }) {
+let key: Awaited<ReturnType<typeof minisignKey>>;
+beforeAll(async () => { key = await minisignKey(); });
+
+/**
+ * A stand-in for GitHub's release URLs: /latest redirects to the tag, /download/<tag>/<file> serves files.
+ * SHA256SUMS.minisig is signed with `key` for the release's tag unless `files` gives one.
+ */
+function releaseServer(opts: { tag?: string; files?: Record<string, string>; unsigned?: boolean }) {
   const tag = opts.tag ?? "v2.0.0";
   const files = opts.files ?? { [ASSET]: NEW, SHA256SUMS: `${sha256(new TextEncoder().encode(NEW))}  ${ASSET}\n` };
   const requests: string[] = [];
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch(req): Response {
+    async fetch(req): Promise<Response> {
       const p = new URL(req.url).pathname;
       requests.push(p);
       if (p === "/releases/latest") {
@@ -27,6 +35,9 @@ function releaseServer(opts: { tag?: string; files?: Record<string, string> }) {
       }
       const m = /^\/releases\/download\/([^/]+)\/(.+)$/.exec(p);
       if (m && m[1] === tag && files[m[2]!] !== undefined) return new Response(files[m[2]!]);
+      if (m && m[1] === tag && m[2] === "SHA256SUMS.minisig" && files.SHA256SUMS !== undefined && !opts.unsigned) {
+        return new Response(await key.sign(new TextEncoder().encode(files.SHA256SUMS), signedComment(tag)));
+      }
       return new Response("Not Found", { status: 404 });
     },
   });
@@ -58,6 +69,7 @@ function deps(base: string, over: Partial<UpdateDeps> = {}): UpdateDeps {
     asset: ASSET,
     base,
     custom: false,
+    publicKey: key.publicKey,
     fetch,
     verifyAttestation: () => ({ checked: true }),
     runVersion: (b) => {
@@ -181,6 +193,46 @@ describe("updateBinary", () => {
     } finally { s.stop(); }
     expect(called).toBe(false);
     expect(lines).toContain("Attestation not checked: RECALL_RELEASES_URL is set");
+    expect(lines).toContain("Signature not checked: RECALL_RELEASES_URL is set");
+  });
+
+  test("checks the release signature before downloading the binary", async () => {
+    const s = releaseServer({});
+    try {
+      expect(await updateBinary(deps(s.base))).toBe("updated");
+      const dl = s.requests.filter((r) => r.includes("/download/")).map((r) => r.split("/").pop());
+      expect(dl).toEqual(["SHA256SUMS", "SHA256SUMS.minisig", ASSET]);
+    } finally { s.stop(); }
+    expect(lines).toContain("Signature verified: SHA256SUMS is signed with mcp-recall's release key for v2.0.0");
+  });
+
+  test("aborts when SHA256SUMS is signed with another key", async () => {
+    const s = releaseServer({});
+    try {
+      const other = await minisignKey(new Uint8Array(8).fill(7));
+      await expect(updateBinary(deps(s.base, { publicKey: other.publicKey })))
+        .rejects.toThrow(/release signature check failed: the signature was made with a different key/);
+      expect(s.requests.some((r) => r.endsWith(ASSET))).toBe(false);
+    } finally { s.stop(); }
+    untouched();
+  });
+
+  test("aborts when the signature names another release", async () => {
+    const sums = `${sha256(new TextEncoder().encode(NEW))}  ${ASSET}\n`;
+    const old = await key.sign(new TextEncoder().encode(sums), signedComment("v1.5.0"));
+    const s = releaseServer({ files: { [ASSET]: NEW, SHA256SUMS: sums, "SHA256SUMS.minisig": old } });
+    try {
+      await expect(updateBinary(deps(s.base))).rejects.toThrow(/signature is for "mcp-recall v1.5.0 SHA256SUMS", not v2.0.0/);
+    } finally { s.stop(); }
+    untouched();
+  });
+
+  test("aborts when the release has no signature", async () => {
+    const s = releaseServer({ unsigned: true });
+    try {
+      await expect(updateBinary(deps(s.base))).rejects.toThrow(/SHA256SUMS.minisig is not there yet/);
+    } finally { s.stop(); }
+    untouched();
   });
 
   test("aborts when the new binary does not report the release version", async () => {
@@ -224,6 +276,15 @@ describe("compareVersions", () => {
     expect(compareVersions("1.0.0-rc.10", "1.0.0-rc.2")).toBe(1);
     expect(compareVersions("1.0.0-rc", "1.0.0-rc.1")).toBe(-1);
     expect(compareVersions("1.0.0-alpha", "1.0.0-beta")).toBe(-1);
+  });
+});
+
+describe("RELEASE_PUBLIC_KEY", () => {
+  test("is a minisign Ed25519 public key, and install.sh holds the same one", async () => {
+    // A key that parses gets as far as the signature file, which is empty here.
+    await expect(verifyMinisign(new Uint8Array(), "", RELEASE_PUBLIC_KEY)).rejects.toThrow("not in minisign's format");
+    expect(readFileSync(path.join(import.meta.dir, "..", "install.sh"), "utf8"))
+      .toContain(`RELEASE_PUBLIC_KEY=${RELEASE_PUBLIC_KEY}\n`);
   });
 });
 

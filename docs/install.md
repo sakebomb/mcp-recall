@@ -94,14 +94,22 @@ To build one from source instead: `bun run build:binary` (this platform) or `bun
 
 ### Verifying a download
 
-A checksum match proves the download is complete and not corrupt. It does not prove where the binary came from, since the binary and `SHA256SUMS` sit side by side on the same release page. That proof is the attestation: releases that ship `install.sh` also carry a signed record from GitHub that the file was built by this repository's `publish.yml` from that release's tag. `install.sh` and `mcp-recall update` check it whenever `gh` is installed and logged in, and they say plainly when they could not. **Without `gh`, you get the checksum only**: anyone able to replace this repository's release files could replace both. Both tools also require the binary to report the release's own version, so a genuine older binary cannot be passed off as a newer release. The one-liner itself is only as safe as HTTPS to GitHub, as with any `curl | sh`. To check a file yourself:
+A checksum match proves the download is complete and not corrupt. It does not prove where the binary came from, since the binary and `SHA256SUMS` sit side by side on the same release page. Two checks prove that:
+
+- **The release signature.** From 1.24.0, each release's `SHA256SUMS` carries a [minisign](https://jedisct1.github.io/minisign/) signature, `SHA256SUMS.minisig`, made with the maintainer's release key for that tag. `mcp-recall update` checks it every time, with the public key built into the binary you already have, and needs no other tool. Replacing the release files is therefore not enough to get a different binary past `update`. `install.sh` checks it when `minisign` is installed; since `install.sh` is itself a release file, that guards a first install only when the script came from somewhere else, such as the repository at the release's tag.
+- **The attestation.** Releases that ship `install.sh` also carry a signed record from GitHub that the file was built by this repository's `publish.yml` from that release's tag. `install.sh` and `mcp-recall update` check it whenever `gh` is installed and logged in.
+
+Both tools say plainly which checks they could not run. **A first install through the one-liner, with neither `gh` nor `minisign`, gets the checksum only**, and is as safe as HTTPS to GitHub, as with any `curl | sh`. Both also require the binary to report the release's own version, and the signature names the tag, so a genuine older release cannot be passed off as a newer one. To check a download yourself:
 
 ```bash
+minisign -Vm SHA256SUMS -P "$(curl -fsSL https://raw.githubusercontent.com/sakebomb/mcp-recall/vX.Y.Z/install.sh | sed -n 's/^RELEASE_PUBLIC_KEY=//p')"
 gh attestation verify mcp-recall-linux-x64 --repo sakebomb/mcp-recall \
   --cert-identity https://github.com/sakebomb/mcp-recall/.github/workflows/publish.yml@refs/tags/vX.Y.Z
 ```
 
-`RECALL_RELEASES_URL` points `install.sh` or `update` at a copy of the releases on this machine, for testing: an `http://localhost` URL, or a `file://` path for `install.sh`. Any other value is refused, since such a copy has no attestation and the check is skipped. The checksum is still enforced, and both print a warning.
+The first prints the trusted comment, which must read `mcp-recall vX.Y.Z SHA256SUMS`; it takes the key from the repository at that tag, not from the release page.
+
+`RECALL_RELEASES_URL` points `install.sh` or `update` at a copy of the releases on this machine, for testing: an `http://localhost` URL, or a `file://` path for `install.sh`. Any other value is refused, since such a copy has no attestation and the checks are skipped: `update` skips the signature, and `install.sh` skips it when the copy has none. The checksum is still enforced, and both print a warning.
 
 ### Size and macOS
 

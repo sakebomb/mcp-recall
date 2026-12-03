@@ -153,9 +153,55 @@ jobs:
   # and `gh release upload`. Attesting before uploading means no release asset
   # exists without its attestation, which install.sh and `mcp-recall update`
   # verify with `gh attestation verify` pinned to publish.yml at a release tag.
+  # Signs SHA256SUMS with the release minisign key (#513), which `mcp-recall
+  # update` checks with the public key built into the binary, so replacing
+  # release files is not enough to pass it. The key is a secret of the
+  # release-signing environment, which needs the maintainer's approval, so no
+  # other job or branch can sign. Like attach, it runs no code from the
+  # repository and holds no token permission. The trusted comment names the
+  # tag; update and install.sh refuse a signature for another release.
+  sign:
+    name: Sign SHA256SUMS
+    needs: binaries
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: standalone-binaries
+          path: dist
+
+      - name: Install minisign
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends minisign
+
+      # Checked against the key install.sh carries (the same as src/update's, by
+      # test), so a signature from any other key fails here, not on users' machines.
+      - name: Sign and check
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/release.key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
+          minisign -S -s "$key" -m dist/SHA256SUMS -t "mcp-recall $TAG SHA256SUMS"
+          pub=$(sed -n 's/^RELEASE_PUBLIC_KEY=//p' dist/install.sh)
+          trusted=$(minisign -V -Q -m dist/SHA256SUMS -P "$pub")
+          test "$trusted" = "mcp-recall $TAG SHA256SUMS"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sha256sums-signature
+          path: dist/SHA256SUMS.minisig
+          if-no-files-found: error
+          retention-days: 7
+
   attach:
     name: Attest and attach
-    needs: binaries
+    needs: [binaries, sign]
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     permissions:
@@ -169,14 +215,19 @@ jobs:
           name: standalone-binaries
           path: dist
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sha256sums-signature
+          path: dist
+
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             dist/mcp-recall-*
             dist/install.sh
 
-      - name: Attach binaries, checksums and install.sh to the release
+      - name: Attach binaries, checksums, their signature and install.sh to the release
         env:
           TAG: ${{ github.event.release.tag_name }}
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/mcp-recall-* dist/SHA256SUMS dist/install.sh --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" dist/mcp-recall-* dist/SHA256SUMS dist/SHA256SUMS.minisig dist/install.sh --clobber --repo "$GITHUB_REPOSITORY"

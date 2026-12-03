@@ -15,6 +15,13 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
   rtk's registered hook on its self-test output, with rtk's stores pointed at
   a throwaway directory, and names the one-line rtk setting that leaves Bash
   output to mcp-recall.
+- **Releases sign `SHA256SUMS`, and `mcp-recall update` checks the signature
+  with no other tool** ([#513](https://github.com/sakebomb/mcp-recall/issues/513)).
+  Each release carries `SHA256SUMS.minisig`, a minisign signature made with the
+  maintainer's release key for that tag. `update` checks it with the public key
+  built into the binary, so replacing the release files is no longer enough to
+  get a different binary past it, with or without `gh`. `install.sh` checks it
+  too when `minisign` is installed. A signature for another release is refused.
 
 - **`mcp-recall status` lists other PostToolUse hooks on the same output**
   ([#521](https://github.com/sakebomb/mcp-recall/issues/521)). Any hook whose

@@ -122,6 +122,28 @@ jobs:
             grep " $F\$" SHA256SUMS | sha256sum -c
           fi
 
+      # Signed with the release key for this tag, checked by the code `mcp-recall
+      # update` runs (#513). Releases before that code existed carry no signature.
+      - name: SHA256SUMS signature verifies
+        run: |
+          if [ ! -f src/update/signature.ts ]; then
+            echo "::notice::$TAG predates signed SHA256SUMS (#513)"
+            exit 0
+          fi
+          curl -fsSLo "$DL/SHA256SUMS.minisig" "$BASE/SHA256SUMS.minisig"
+          # install.sh's key: tests/update.test.ts pins it equal to src/update's.
+          # signature.ts needs no dependencies, so no install step is needed.
+          KEY="$(sed -n 's/^RELEASE_PUBLIC_KEY=//p' install.sh)"
+          bun -e '
+            import { readFileSync } from "fs";
+            import { verifyMinisign } from "./src/update/signature";
+            const [dir, tag, key] = process.argv.slice(1);
+            const trusted = await verifyMinisign(
+              new Uint8Array(readFileSync(`${dir}/SHA256SUMS`)), readFileSync(`${dir}/SHA256SUMS.minisig`, "utf8"), key);
+            if (trusted !== `mcp-recall ${tag} SHA256SUMS`) throw new Error(`signed for "${trusted}", not ${tag}`);
+            console.log(`SHA256SUMS signature verified for ${tag}`);
+          ' "$DL" "$TAG" "$KEY"
+
       # Built by publish.yml from this tag, as install.sh and `mcp-recall update` check.
       - name: Attestation verifies
         if: needs.resolve.outputs.attested == 'true'
