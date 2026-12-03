@@ -14225,24 +14225,181 @@ function formatSelfTest(r) {
 var TIMEOUT_MS = 1e4, COMMITS = 60;
 var init_self_test = () => {};
 
-// src/install/rtk-overlap.ts
-import { mkdtempSync as mkdtempSync2, rmSync as rmSync4 } from "fs";
-import { tmpdir as tmpdir3 } from "os";
-import { join as join11 } from "path";
-function matcherCoversBash(matcher) {
+// src/install/cotenants.ts
+import { existsSync as existsSync6 } from "fs";
+import { readdir, readFile as readFile3, stat } from "fs/promises";
+import os4 from "os";
+import path4 from "path";
+function matcherCovers(matcher, tool) {
   if (matcher === undefined || matcher === "" || matcher === "*")
     return true;
   if (typeof matcher !== "string")
     return false;
   if (/^[A-Za-z0-9_\-\s,|]*$/.test(matcher)) {
-    return matcher.split(/[|,]/).some((name) => name.trim() === "Bash");
+    return matcher.split(/[|,]/).some((name) => name.trim() === tool);
   }
   try {
-    return new RegExp(matcher).test("Bash");
+    return new RegExp(matcher).test(tool);
   } catch {
     return false;
   }
 }
+function coveredByMatcher(matcher) {
+  const covers = [];
+  if (matcherCovers(matcher, "Bash"))
+    covers.push("Bash");
+  const text = typeof matcher === "string" ? matcher : "";
+  const regexNamingMcp = /[^A-Za-z0-9_\-\s,|]/.test(text) && text.includes("mcp__");
+  const namesMcpTool = /^[A-Za-z0-9_\-\s,|]*$/.test(text) && text.split(/[|,]/).some((n) => /^mcp__.+__.+/.test(n.trim()));
+  if (matcherCovers(matcher, "mcp__any_server__any_tool") || regexNamingMcp || namesMcpTool)
+    covers.push("MCP");
+  return covers;
+}
+async function scanFile(file) {
+  try {
+    const st = await stat(file);
+    if (!st.isFile() || st.size > MAX_SCAN_BYTES)
+      return "unread";
+    const bytes2 = await readFile3(file);
+    if (REPLACE_FIELDS.some((f) => bytes2.includes(f)))
+      return "field";
+    if (bytes2.includes(0))
+      return "clean";
+    return HANDS_OFF.test(bytes2.toString("utf8")) ? "hands-off" : "clean";
+  } catch {
+    return "unread";
+  }
+}
+function commandFiles(command, pluginRoot) {
+  const expanded = command.replace(/\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT\b/g, pluginRoot ?? "$CLAUDE_PLUGIN_ROOT").replace(/\$\{HOME\}|\$HOME\b/g, os4.homedir());
+  return shellWords(expanded).map((w) => w.startsWith("~/") ? path4.join(os4.homedir(), w.slice(2)) : w).filter((w) => path4.isAbsolute(w) && existsSync6(w));
+}
+async function canReplaceOutput(command, pluginRoot) {
+  const files = commandFiles(command, pluginRoot);
+  const plugin = pluginRoot ? await pluginFiles(pluginRoot) : { files: [], complete: true };
+  const chains = /&&|\|\||[;|&`\n]|\$\(/.test(command);
+  let sure = files.length > 0 && plugin.complete && !chains;
+  for (const file of [...files, ...plugin.files]) {
+    const scan = await scanFile(file);
+    if (scan === "field")
+      return "yes";
+    if (scan !== "clean")
+      sure = false;
+  }
+  return sure ? "no" : "unknown";
+}
+async function pluginFiles(root) {
+  const files = [];
+  let complete = true;
+  const walk = async (dir) => {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      complete = false;
+      return;
+    }
+    for (const e of entries) {
+      if (e.isSymbolicLink() || e.name === "node_modules")
+        complete = false;
+      else if (e.isDirectory()) {
+        if (e.name !== ".git")
+          await walk(path4.join(dir, e.name));
+      } else if (e.isFile() && PLUGIN_SCRIPT.test(e.name)) {
+        if (files.length >= MAX_PLUGIN_FILES) {
+          complete = false;
+          return;
+        }
+        files.push(path4.join(dir, e.name));
+      }
+    }
+  };
+  await walk(root);
+  return { files, complete };
+}
+function otherPostToolUseHooks(entries, source, skip) {
+  if (!Array.isArray(entries))
+    return [];
+  return entries.flatMap((entry) => {
+    const { matcher, hooks } = entry ?? {};
+    const covers = coveredByMatcher(matcher);
+    if (covers.length === 0 || !Array.isArray(hooks))
+      return [];
+    return hooks.map((h) => {
+      const { command, url } = h ?? {};
+      return command ?? url;
+    }).filter((c) => typeof c === "string" && !skip(c)).map((command) => ({ source, command, covers }));
+  });
+}
+async function readJson(file) {
+  try {
+    return JSON.parse(await readFile3(file, "utf8"));
+  } catch {
+    return;
+  }
+}
+async function pluginPostToolUse(installPath) {
+  const fromFile = async (rel) => (await readJson(path4.join(installPath, rel)))?.hooks?.PostToolUse;
+  const parts = [await fromFile(path4.join("hooks", "hooks.json"))];
+  const declared = (await readJson(path4.join(installPath, ".claude-plugin", "plugin.json")))?.hooks;
+  for (const item of Array.isArray(declared) ? declared : [declared]) {
+    if (typeof item === "string") {
+      const rel = path4.normalize(item);
+      if (item.startsWith("./") && !rel.startsWith("..") && !path4.isAbsolute(rel))
+        parts.push(await fromFile(rel));
+    } else if (item && typeof item === "object") {
+      parts.push(item.PostToolUse);
+    }
+  }
+  return parts.flatMap((p) => Array.isArray(p) ? p : []);
+}
+function enabledPlugins(registry2, settings, cwd) {
+  const plugins = registry2["plugins"];
+  if (typeof plugins !== "object" || plugins === null)
+    return [];
+  const enabled = settings["enabledPlugins"];
+  return Object.entries(plugins).flatMap(([key, entries]) => {
+    if (!Array.isArray(entries) || enabled?.[key] === false)
+      return [];
+    const entry = entries.find((e) => typeof e?.installPath === "string" && (e.scope === "user" || typeof e.projectPath === "string" && e.projectPath === cwd));
+    return entry ? [{ key, installPath: entry.installPath }] : [];
+  });
+}
+async function findOtherHooks(settingsEntries, settingsLabel, registry2, settings, skip, cwd = process.cwd()) {
+  const found = otherPostToolUseHooks(settingsEntries, settingsLabel, skip);
+  for (const p of enabledPlugins(registry2, settings, cwd)) {
+    if (p.key.startsWith("mcp-recall@"))
+      continue;
+    const hooks = otherPostToolUseHooks(await pluginPostToolUse(p.installPath), `plugin ${p.key}`, skip);
+    found.push(...hooks.map((h) => ({ ...h, root: p.installPath })));
+  }
+  const judged = await Promise.all(found.map(async ({ root, ...h }) => ({ ...h, replaces: await canReplaceOutput(h.command, root) })));
+  return judged.filter((h) => h.replaces !== "no");
+}
+function formatOtherHooks(hooks) {
+  if (hooks.length === 0)
+    return [];
+  const short = (c) => c.length > 60 ? `${c.slice(0, 57)}...` : c;
+  const what = (h) => h.replaces === "yes" ? "replaces output" : "could not tell whether it replaces output";
+  return [
+    `Other PostToolUse hooks run on output mcp-recall summarizes (${hooks.length}):`,
+    ...hooks.map((h) => `  ${h.source}: ${short(h.command)} (${h.covers.join(", ")}; ${what(h)})`),
+    "\u2192 Where two replace the same output, Claude gets whichever summary finishes last; see docs/install.md#running-alongside-other-tools"
+  ];
+}
+var REPLACE_FIELDS, MAX_SCAN_BYTES, HANDS_OFF, PLUGIN_SCRIPT, MAX_PLUGIN_FILES = 5000;
+var init_cotenants = __esm(() => {
+  init_install();
+  REPLACE_FIELDS = [Buffer.from("updatedToolOutput"), Buffer.from("updatedMCPToolOutput")];
+  MAX_SCAN_BYTES = 64 * 1024 * 1024;
+  HANDS_OFF = /\b(npx|bunx|pnpx|uvx|pipx|exec|execFile|execSync|spawn|spawnSync|child_process|subprocess|os\.system|node|python3?|bun|deno|ruby|perl)\b/;
+  PLUGIN_SCRIPT = /\.(m?js|cjs|mts|cts|ts|py|sh|bash|rb|pl|json)$/;
+});
+
+// src/install/rtk-overlap.ts
+import { mkdtempSync as mkdtempSync2, rmSync as rmSync4 } from "fs";
+import { tmpdir as tmpdir3 } from "os";
+import { join as join11 } from "path";
 function rtkBashPostToolUseCommands(entries) {
   if (!Array.isArray(entries))
     return [];
@@ -14289,9 +14446,10 @@ function formatRtkOverlap(r) {
     `\u2192 If it does, ${fix}`
   ];
 }
-var RTK_HOOK;
+var matcherCoversBash = (matcher) => matcherCovers(matcher, "Bash"), RTK_HOOK;
 var init_rtk_overlap = __esm(() => {
   init_self_test();
+  init_cotenants();
   RTK_HOOK = /(?:^|[\s/"'])rtk["']?\s+hook\b/;
 });
 
@@ -14337,10 +14495,10 @@ __export(exports_install, {
   CLAUDE_MD_BLOCK: () => CLAUDE_MD_BLOCK,
   AGENTS: () => AGENTS
 });
-import { existsSync as existsSync6 } from "fs";
-import { mkdir as mkdir3, rename, readFile as readFile3, realpath, readlink, stat, chmod, rm as rm3, writeFile as writeFile3 } from "fs/promises";
-import path4 from "path";
-import os4 from "os";
+import { existsSync as existsSync7 } from "fs";
+import { mkdir as mkdir3, rename, readFile as readFile4, realpath, readlink, stat as stat2, chmod, rm as rm3, writeFile as writeFile3 } from "fs/promises";
+import path5 from "path";
+import os5 from "os";
 function isEnoent(e) {
   return typeof e === "object" && e !== null && e.code === "ENOENT";
 }
@@ -14348,13 +14506,13 @@ function defaultClaudeJsonPath() {
   return claudeJsonPath();
 }
 function defaultSettingsPath() {
-  return path4.join(claudeConfigDir(), "settings.json");
+  return path5.join(claudeConfigDir(), "settings.json");
 }
 function defaultClaudeMdPath() {
-  return path4.join(claudeConfigDir(), "CLAUDE.md");
+  return path5.join(claudeConfigDir(), "CLAUDE.md");
 }
 function defaultPluginsPath() {
-  return path4.join(claudeConfigDir(), "plugins", "installed_plugins.json");
+  return path5.join(claudeConfigDir(), "plugins", "installed_plugins.json");
 }
 function isBunfsPath(modulePath) {
   return /^(\/\$bunfs\/|[A-Za-z]:[\\/]~BUN[\\/])/.test(modulePath);
@@ -14384,6 +14542,16 @@ function shellWords(cmd) {
           return words;
         word += cmd.slice(i + 1, end);
         i = end + 1;
+      } else if (cmd[i] === '"') {
+        i++;
+        while (i < cmd.length && cmd[i] !== '"') {
+          if (cmd[i] === "\\" && '$`"\\'.includes(cmd[i + 1] ?? ""))
+            i++;
+          word += cmd[i++];
+        }
+        if (i >= cmd.length)
+          return words;
+        i++;
       } else if (cmd[i] === "\\") {
         word += cmd[i + 1] ?? "";
         i += 2;
@@ -14408,9 +14576,9 @@ function detectLaunch(standalone = isStandaloneBinary()) {
     };
   }
   const isBuilt = import.meta.path.endsWith(".js");
-  const distDir = isBuilt ? import.meta.dir : path4.resolve(import.meta.dir, "../../plugins/mcp-recall/dist");
-  const serverJs = path4.join(distDir, "server.js");
-  const cliJs = path4.join(distDir, "cli.js");
+  const distDir = isBuilt ? import.meta.dir : path5.resolve(import.meta.dir, "../../plugins/mcp-recall/dist");
+  const serverJs = path5.join(distDir, "server.js");
+  const cliJs = path5.join(distDir, "cli.js");
   return {
     cli: `bun ${shellWord(cliJs)}`,
     server: { type: "stdio", command: "bun", args: [serverJs] },
@@ -14419,7 +14587,7 @@ function detectLaunch(standalone = isStandaloneBinary()) {
 }
 async function readJsonFile(filePath) {
   try {
-    const content = await readFile3(filePath, "utf8");
+    const content = await readFile4(filePath, "utf8");
     return JSON.parse(content);
   } catch (e) {
     if (e instanceof Error && e.code === "ENOENT")
@@ -14441,7 +14609,7 @@ async function writeTarget(filePath) {
   let target = filePath;
   for (let hop = 0;hop < MAX_LINK_HOPS; hop++) {
     try {
-      target = path4.resolve(path4.dirname(target), await readlink(target));
+      target = path5.resolve(path5.dirname(target), await readlink(target));
     } catch {
       return target;
     }
@@ -14450,8 +14618,8 @@ async function writeTarget(filePath) {
 }
 async function writeTextFile(filePath, content) {
   const target = await writeTarget(filePath);
-  await mkdir3(path4.dirname(target), { recursive: true });
-  const mode = await stat(target).then((s) => s.mode & 4095, () => {
+  await mkdir3(path5.dirname(target), { recursive: true });
+  const mode = await stat2(target).then((s) => s.mode & 4095, () => {
     return;
   });
   const tmp = target + ".tmp";
@@ -14467,7 +14635,7 @@ function isClaudeMdInjected(content) {
 async function injectClaudeMd(filePath, dryRun = false) {
   let existing = "";
   try {
-    existing = await readFile3(filePath, "utf8");
+    existing = await readFile4(filePath, "utf8");
   } catch (e) {
     if (!isEnoent(e))
       throw e;
@@ -14497,7 +14665,7 @@ async function injectClaudeMd(filePath, dryRun = false) {
 async function removeClaudeMd(filePath, dryRun = false) {
   let existing = "";
   try {
-    existing = await readFile3(filePath, "utf8");
+    existing = await readFile4(filePath, "utf8");
   } catch (e) {
     if (isEnoent(e))
       return false;
@@ -14657,7 +14825,7 @@ async function installCommand(opts = {}) {
     opencodeDir = defaultOpencodeDir()
   } = opts;
   const agents = opts.agents ?? detectAgents(piDir, opencodeDir);
-  const missing = launch.artifacts.find((a) => !existsSync6(a.path));
+  const missing = launch.artifacts.find((a) => !existsSync7(a.path));
   if (missing) {
     console.error(`${RED}\u2717 Build artifacts not found.${RESET2}`);
     console.error(`  Expected: ${DIM2}${missing.path}${RESET2}`);
@@ -14881,8 +15049,8 @@ function describeLaunch(command) {
   return typeof command === "string" && !isBunProgram(command) ? `the binary at ${command}` : "the npm install";
 }
 function locate(program) {
-  if (path4.isAbsolute(program) || path4.win32.isAbsolute(program)) {
-    return { path: program, exists: existsSync6(program) };
+  if (path5.isAbsolute(program) || path5.win32.isAbsolute(program)) {
+    return { path: program, exists: existsSync7(program) };
   }
   const found = Bun.which(program);
   return { path: found ?? program, exists: found !== null };
@@ -14899,7 +15067,7 @@ function registeredFiles(launches) {
     if (isBunProgram(program)) {
       add("bun", program);
       if (script)
-        add(path4.basename(script), script);
+        add(path5.basename(script), script);
     } else {
       add("binary", program);
     }
@@ -14910,7 +15078,7 @@ async function printFileAgentStatus(a, launch) {
   const st = await a.status();
   if (!a.detected && !st.installed)
     return;
-  const shown = a.location.replace(os4.homedir(), "~");
+  const shown = a.location.replace(os5.homedir(), "~");
   if (!st.installed && st.launch === null) {
     console.log(`
 ${a.name}: ${BOLD2}${YELLOW}detected, not set up${RESET2}
@@ -14945,13 +15113,13 @@ function findPluginInstall(registry2, settings) {
   const plugins = registry2["plugins"];
   if (typeof plugins !== "object" || plugins === null)
     return null;
-  const enabledPlugins = settings["enabledPlugins"];
+  const enabledPlugins2 = settings["enabledPlugins"];
   for (const [key, entries] of Object.entries(plugins)) {
     if (!key.startsWith("mcp-recall@") || !Array.isArray(entries))
       continue;
     const user = entries.find((e) => e?.scope === "user" && typeof e?.installPath === "string");
     if (user)
-      return { key, installPath: user.installPath, enabled: enabledPlugins?.[key] !== false };
+      return { key, installPath: user.installPath, enabled: enabledPlugins2?.[key] !== false };
   }
   return null;
 }
@@ -14969,8 +15137,8 @@ function printPluginStatus(plugin, claudeMdOk, cliRegistered, claudeMdPath) {
     return;
   }
   const files = [
-    { label: "dist/server.js", ...locate(path4.join(plugin.installPath, "dist", "server.js")) },
-    { label: "bin/recall", ...locate(path4.join(plugin.installPath, "bin", "recall")) },
+    { label: "dist/server.js", ...locate(path5.join(plugin.installPath, "dist", "server.js")) },
+    { label: "bin/recall", ...locate(path5.join(plugin.installPath, "bin", "recall")) },
     { label: "bun", ...locate("bun") }
   ];
   const filesOk = files.every((f) => f.exists);
@@ -14982,7 +15150,7 @@ Installation: ${BOLD2}${label}${RESET2}
 `);
   }
   console.log(`${cliRegistered ? `
-` : ""}  Claude Code plugin ${plugin.key}  ${DIM2}${plugin.installPath.replace(os4.homedir(), "~")}${RESET2}`);
+` : ""}  Claude Code plugin ${plugin.key}  ${DIM2}${plugin.installPath.replace(os5.homedir(), "~")}${RESET2}`);
   for (const f of files)
     console.log(`    ${tick(f.exists)} ${f.label} ${DIM2}${f.path}${RESET2}`);
   if (cliRegistered) {
@@ -15076,7 +15244,7 @@ async function statusCommand(opts = {}) {
   const ptuRegistered = (hooks["PostToolUse"] ?? []).some(ours.PostToolUse.entry);
   let claudeMdContent = "";
   try {
-    claudeMdContent = await readFile3(claudeMdPath, "utf8");
+    claudeMdContent = await readFile4(claudeMdPath, "utf8");
   } catch {}
   const claudeMdOk = isClaudeMdInjected(claudeMdContent);
   const serverWords = typeof server?.["command"] === "string" ? [[server["command"], ...Array.isArray(server["args"]) ? server["args"].map(String) : []]] : [];
@@ -15097,7 +15265,8 @@ async function statusCommand(opts = {}) {
     launch,
     paths: { claudeJson: claudeJsonPath2, settings: settingsPath, claudeMd: claudeMdPath }
   };
-  const plugin = findPluginInstall(await readPluginRegistry(pluginsPath), settings);
+  const registry2 = await readPluginRegistry(pluginsPath);
+  const plugin = findPluginInstall(registry2, settings);
   const cliRegistered = serverRegistered || ssRegistered || ptuRegistered;
   if (plugin?.enabled && !cliRegistered) {
     printPluginStatus(plugin, claudeMdOk, false, claudeMdPath);
@@ -15112,6 +15281,12 @@ async function statusCommand(opts = {}) {
   const [rtkLine, ...rtkMore] = formatRtkOverlap(await rtkCheck(hooks["PostToolUse"]));
   if (rtkLine)
     console.log(`  ${YELLOW}!${RESET2} ${rtkLine}${rtkMore.map((l) => `
+    ${l}`).join("")}`);
+  const ownCommands = new Set(ourHookCommands(hooks["PostToolUse"], ours.PostToolUse));
+  const others = await findOtherHooks(hooks["PostToolUse"], tildePath(settingsPath), registry2, settings, (c) => ownCommands.has(c) || RTK_HOOK.test(c));
+  const [otherLine, ...otherMore] = formatOtherHooks(others);
+  if (otherLine)
+    console.log(`  ${YELLOW}!${RESET2} ${otherLine}${otherMore.map((l) => `
     ${l}`).join("")}`);
   console.log("");
   const profiles = loadProfiles();
@@ -15157,6 +15332,7 @@ var init_install = __esm(() => {
   init_expectations();
   init_self_test();
   init_rtk_overlap();
+  init_cotenants();
   RUNNER_CACHES = [
     ["npx", /[\\/]_npx[\\/]/],
     ["bunx", /[\\/]\.bunx-[^\\/]*[\\/]/],
@@ -15187,15 +15363,15 @@ __export(exports_update, {
   DEFAULT_RELEASES: () => DEFAULT_RELEASES
 });
 import { createHash as createHash5 } from "crypto";
-import { chmodSync, existsSync as existsSync7, mkdtempSync as mkdtempSync3, realpathSync as realpathSync2, renameSync as renameSync2, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
-import path5 from "path";
+import { chmodSync, existsSync as existsSync8, mkdtempSync as mkdtempSync3, realpathSync as realpathSync2, renameSync as renameSync2, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
+import path6 from "path";
 function assetName(platform = process.platform, arch = process.arch) {
-  const os5 = { linux: "linux", darwin: "darwin", win32: "windows" }[platform];
-  if (!os5 || arch !== "x64" && arch !== "arm64")
+  const os6 = { linux: "linux", darwin: "darwin", win32: "windows" }[platform];
+  if (!os6 || arch !== "x64" && arch !== "arm64")
     return null;
-  if (os5 === "windows")
+  if (os6 === "windows")
     return arch === "x64" ? "mcp-recall-windows-x64.exe" : null;
-  return `mcp-recall-${os5}-${arch}`;
+  return `mcp-recall-${os6}-${arch}`;
 }
 function compareVersions(a, b) {
   const parse5 = (v) => {
@@ -15328,8 +15504,8 @@ async function fetchChecked(d, tag) {
 function stage(binDir, bytes2) {
   let dir = null;
   try {
-    dir = mkdtempSync3(path5.join(binDir, ".mcp-recall-update-"));
-    const file = path5.join(dir, "mcp-recall");
+    dir = mkdtempSync3(path6.join(binDir, ".mcp-recall-update-"));
+    const file = path6.join(dir, "mcp-recall");
     writeFileSync4(file, bytes2, { mode: 493, flag: "wx" });
     chmodSync(file, 493);
     return dir;
@@ -15358,8 +15534,8 @@ async function updateBinary(d) {
   }
   d.out(`Updating mcp-recall ${d.current} \u2192 ${latest}`);
   const bytes2 = await fetchChecked(d, tag);
-  const stageDir = stage(path5.dirname(d.execPath), bytes2);
-  const staged = path5.join(stageDir, "mcp-recall");
+  const stageDir = stage(path6.dirname(d.execPath), bytes2);
+  const staged = path6.join(stageDir, "mcp-recall");
   try {
     checkAttestation(d, staged, tag);
     const reported = d.runVersion(staged);
@@ -15377,10 +15553,10 @@ async function updateBinary(d) {
   return "updated";
 }
 function gitRoot(dir) {
-  for (let d = dir;; d = path5.dirname(d)) {
-    if (existsSync7(path5.join(d, ".git")))
+  for (let d = dir;; d = path6.dirname(d)) {
+    if (existsSync8(path6.join(d, ".git")))
       return d;
-    if (path5.dirname(d) === d)
+    if (path6.dirname(d) === d)
       return null;
   }
 }
@@ -15398,7 +15574,7 @@ function packageUpdateHint(modulePath) {
       "  bun update -g mcp-recall && mcp-recall install    # or: npm i -g mcp-recall@latest"
     ];
   }
-  const root = gitRoot(path5.dirname(modulePath));
+  const root = gitRoot(path6.dirname(modulePath));
   if (!root)
     return [`Could not tell how mcp-recall was installed; see ${INSTALL_DOCS.replace(/#.*/, "")}`];
   const r = shellWord(root);
@@ -15471,7 +15647,7 @@ __export(exports_discover, {
   DEFAULT_LIMIT: () => DEFAULT_LIMIT
 });
 import { Database as Database4 } from "bun:sqlite";
-import { existsSync as existsSync8, readdirSync as readdirSync6 } from "fs";
+import { existsSync as existsSync9, readdirSync as readdirSync6 } from "fs";
 import { join as join12 } from "path";
 function hasHandlerColumn(db) {
   const cols = db.prepare(`PRAGMA table_info(stored_outputs)`).all();
@@ -15532,10 +15708,10 @@ function mergeReports(reports) {
 function storeFiles(all, cwd = process.cwd()) {
   if (!all) {
     const file = defaultDbPath(getProjectKey(cwd));
-    return existsSync8(file) ? [file] : [];
+    return existsSync9(file) ? [file] : [];
   }
   const dir = dataDir();
-  if (!existsSync8(dir))
+  if (!existsSync9(dir))
     return [];
   return readdirSync6(dir).filter((n) => n.endsWith(".db")).map((n) => join12(dir, n));
 }
@@ -15845,9 +16021,9 @@ __export(exports_statusline, {
   STDIN_TIMEOUT_MS: () => STDIN_TIMEOUT_MS
 });
 import { Database as Database6 } from "bun:sqlite";
-import { existsSync as existsSync9 } from "fs";
+import { existsSync as existsSync10 } from "fs";
 function readDayTotals(file, projectKey, day) {
-  if (!existsSync9(file))
+  if (!existsSync10(file))
     return NO_CALLS;
   let db = null;
   try {
