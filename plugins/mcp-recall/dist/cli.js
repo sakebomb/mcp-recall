@@ -15344,11 +15344,61 @@ ${CLAUDE_MD_MARKER_END}`;
   AGENTS = ["claude", "pi", "opencode"];
 });
 
+// src/update/signature.ts
+import { createHash as createHash5 } from "crypto";
+function decode2(b64, bytes2, what) {
+  const raw = Buffer.from(b64.trim(), "base64");
+  if (raw.length !== bytes2 || raw.toString("base64") !== b64.trim()) {
+    throw new SignatureError(`the ${what} is not valid minisign base64`);
+  }
+  return new Uint8Array(raw);
+}
+async function ed25519(publicKey, signature, message) {
+  const key = await crypto.subtle.importKey("raw", Uint8Array.from(publicKey), { name: "Ed25519" }, false, ["verify"]);
+  return crypto.subtle.verify("Ed25519", key, Uint8Array.from(signature), Uint8Array.from(message));
+}
+async function verifyMinisign(message, signatureFile, publicKey) {
+  const pk = decode2(publicKey, PUBLIC_KEY_BYTES, "public key");
+  if (pk[0] !== 69 || pk[1] !== 100)
+    throw new SignatureError("the public key is not an Ed25519 minisign key");
+  const lines = signatureFile.replace(/\r\n/g, `
+`).split(`
+`);
+  const [, sigLine, trustedLine, globalLine] = lines;
+  if (!sigLine || !trustedLine?.startsWith(TRUSTED_PREFIX) || !globalLine) {
+    throw new SignatureError("the signature file is not in minisign's format");
+  }
+  const sig = decode2(sigLine, SIGNATURE_BYTES, "signature");
+  if (sig[0] !== 69 || sig[1] !== 68) {
+    throw new SignatureError("the signature is not in minisign's default (hashed) format");
+  }
+  if (!equal(sig.subarray(2, 10), pk.subarray(2, 10))) {
+    throw new SignatureError("the signature was made with a different key");
+  }
+  const key = pk.subarray(10);
+  const signature = sig.subarray(10);
+  const hash = new Uint8Array(createHash5("blake2b512").update(message).digest());
+  if (!await ed25519(key, signature, hash))
+    throw new SignatureError("the signature does not match the file");
+  const trusted = trustedLine.slice(TRUSTED_PREFIX.length);
+  const signed = new Uint8Array([...signature, ...new TextEncoder().encode(trusted)]);
+  if (!await ed25519(key, decode2(globalLine, 64, "trusted comment signature"), signed)) {
+    throw new SignatureError("the trusted comment does not match its signature");
+  }
+  return trusted;
+}
+var SignatureError, PUBLIC_KEY_BYTES = 42, SIGNATURE_BYTES = 74, TRUSTED_PREFIX = "trusted comment: ", equal = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+var init_signature = __esm(() => {
+  SignatureError = class SignatureError extends Error {
+  };
+});
+
 // src/update/index.ts
 var exports_update = {};
 __export(exports_update, {
   updateCommand: () => updateCommand,
   updateBinary: () => updateBinary,
+  signedComment: () => signedComment,
   sha256: () => sha256,
   releasesBase: () => releasesBase,
   packageUpdateHint: () => packageUpdateHint,
@@ -15360,9 +15410,10 @@ __export(exports_update, {
   UpdateError: () => UpdateError,
   SIGNER_WORKFLOW: () => SIGNER_WORKFLOW,
   REPO: () => REPO,
+  RELEASE_PUBLIC_KEY: () => RELEASE_PUBLIC_KEY,
   DEFAULT_RELEASES: () => DEFAULT_RELEASES
 });
-import { createHash as createHash5 } from "crypto";
+import { createHash as createHash6 } from "crypto";
 import { chmodSync, existsSync as existsSync8, mkdtempSync as mkdtempSync3, realpathSync as realpathSync2, renameSync as renameSync2, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
 import path6 from "path";
 function assetName(platform = process.platform, arch = process.arch) {
@@ -15463,7 +15514,7 @@ function expectedSum(sums, file) {
   throw new UpdateError(`SHA256SUMS lists no ${file}; nothing was changed`);
 }
 function sha256(bytes2) {
-  return createHash5("sha256").update(bytes2).digest("hex");
+  return createHash6("sha256").update(bytes2).digest("hex");
 }
 function ghAttestation(which = Bun.which, run = runQuiet) {
   return (file, tag) => {
@@ -15492,7 +15543,9 @@ ${r.stderr.trim()}`);
 }
 async function fetchChecked(d, tag) {
   const dir = `${d.base}/download/${tag}`;
-  const want = expectedSum(new TextDecoder().decode(await download(`${dir}/SHA256SUMS`, d.fetch)), d.asset);
+  const sums = await download(`${dir}/SHA256SUMS`, d.fetch);
+  await checkSignature(d, dir, sums, tag);
+  const want = expectedSum(new TextDecoder().decode(sums), d.asset);
   const bytes2 = await download(`${dir}/${d.asset}`, d.fetch);
   const got = sha256(bytes2);
   if (got !== want) {
@@ -15500,6 +15553,25 @@ async function fetchChecked(d, tag) {
   }
   d.out("Checksum matches SHA256SUMS");
   return bytes2;
+}
+async function checkSignature(d, dir, sums, tag) {
+  if (d.custom) {
+    d.out("Signature not checked: RECALL_RELEASES_URL is set");
+    return;
+  }
+  const sig = new TextDecoder().decode(await download(`${dir}/SHA256SUMS.minisig`, d.fetch));
+  let trusted;
+  try {
+    trusted = await verifyMinisign(sums, sig, d.publicKey);
+  } catch (err) {
+    if (!(err instanceof SignatureError))
+      throw err;
+    throw new UpdateError(`the release signature check failed: ${err.message}. Nothing was changed.`);
+  }
+  if (trusted !== signedComment(tag)) {
+    throw new UpdateError(`the release signature is for "${trusted}", not ${tag}. Nothing was changed.`);
+  }
+  d.out(`Signature verified: SHA256SUMS is signed with mcp-recall's release key for ${tag}`);
 }
 function stage(binDir, bytes2) {
   let dir = null;
@@ -15589,6 +15661,7 @@ function liveDeps(current, asset, base, custom) {
     asset,
     base,
     custom,
+    publicKey: RELEASE_PUBLIC_KEY,
     execPath: realpathSync2(process.execPath),
     fetch,
     verifyAttestation: ghAttestation(),
@@ -15613,19 +15686,20 @@ async function updateCommand(current) {
   }
   const { base, custom } = releasesBase();
   if (custom)
-    console.error(`WARNING: RECALL_RELEASES_URL is set: updating from ${base}, with no attestation check`);
+    console.error(`WARNING: RECALL_RELEASES_URL is set: updating from ${base}, with no signature or attestation check`);
   const outcome = await updateBinary(liveDeps(current, asset, base, custom));
   if (outcome === "updated") {
     console.log(`
 Other Claude Code configs that registered this binary run the new version already. ` + "To refresh one's registration too: CLAUDE_CONFIG_DIR=<dir> mcp-recall install");
   }
 }
-var REPO = "sakebomb/mcp-recall", DEFAULT_RELEASES, SIGNER_WORKFLOW, INSTALL_DOCS, TAG, UpdateError, LOOKUP_TIMEOUT_MS = 30000, DOWNLOAD_TIMEOUT_MS, runQuiet = (cmd) => {
+var REPO = "sakebomb/mcp-recall", DEFAULT_RELEASES, SIGNER_WORKFLOW, INSTALL_DOCS, TAG, RELEASE_PUBLIC_KEY = "RWRQOnOUquwiIjDz8w71UAq9z8GnmxQx8/F0xF4xVn5714znksHwBSR4", signedComment = (tag) => `mcp-recall ${tag} SHA256SUMS`, UpdateError, LOOKUP_TIMEOUT_MS = 30000, DOWNLOAD_TIMEOUT_MS, runQuiet = (cmd) => {
   const p = Bun.spawnSync(cmd, { stdout: "ignore", stderr: "pipe" });
   return { exitCode: p.exitCode ?? 1, stderr: p.stderr.toString() };
 };
 var init_update = __esm(() => {
   init_install();
+  init_signature();
   DEFAULT_RELEASES = `https://github.com/${REPO}/releases`;
   SIGNER_WORKFLOW = `https://github.com/${REPO}/.github/workflows/publish.yml`;
   INSTALL_DOCS = `https://github.com/${REPO}/blob/main/docs/install.md#option-d--standalone-binary-no-bun`;

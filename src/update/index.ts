@@ -5,12 +5,16 @@
  *
  * Before the binary is replaced, in order:
  *   1. the latest release must be newer (semver): never a downgrade
- *   2. the download's SHA-256 must match the release's SHA256SUMS
- *   3. its build-provenance attestation must verify, when `gh` is installed and
+ *   2. SHA256SUMS must carry a minisign signature by {@link RELEASE_PUBLIC_KEY}
+ *      whose trusted comment names that release's tag (#513)
+ *   3. the download's SHA-256 must match the release's SHA256SUMS
+ *   4. its build-provenance attestation must verify, when `gh` is installed and
  *      logged in: built by this repo's publish.yml from that release's tag
- *   4. the new binary must run and report the release's version
- * The binary and SHA256SUMS come from the same place, so (2) catches a corrupt
- * or partial download, not tampering; (3) is the tamper check.
+ *   5. the new binary must run and report the release's version
+ * (2) is the tamper check that needs no other tool: the key is built into this
+ * binary, so replacing the release's files is not enough to pass it. Naming the
+ * tag stops an older release's signed SHA256SUMS being served as a newer one.
+ * (3) then catches a corrupt or partial download; (4) checks the build.
  *
  * The update logic takes its effects as arguments ({@link UpdateDeps}) so the
  * tests can drive it against a local server with no network or `gh`.
@@ -19,6 +23,7 @@ import { createHash } from "crypto";
 import { chmodSync, existsSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "fs";
 import path from "path";
 import { ephemeralRunner, isStandaloneBinary, shellWord } from "../install/index";
+import { SignatureError, verifyMinisign } from "./signature";
 
 export const REPO = "sakebomb/mcp-recall";
 export const DEFAULT_RELEASES = `https://github.com/${REPO}/releases`;
@@ -26,6 +31,17 @@ export const DEFAULT_RELEASES = `https://github.com/${REPO}/releases`;
 export const SIGNER_WORKFLOW = `https://github.com/${REPO}/.github/workflows/publish.yml`;
 const INSTALL_DOCS = `https://github.com/${REPO}/blob/main/docs/install.md#option-d--standalone-binary-no-bun`;
 const TAG = /^v\d+\.\d+\.\d+$/;
+
+/**
+ * The minisign public key release SHA256SUMS files are signed with, by the
+ * `sign` job in publish.yml. install.sh holds the same key. Rotating it needs a
+ * release that carries both keys first, since `update` goes straight to the
+ * latest release: see CONTRIBUTING.md (Release signing key).
+ */
+export const RELEASE_PUBLIC_KEY = "RWRQOnOUquwiIjDz8w71UAq9z8GnmxQx8/F0xF4xVn5714znksHwBSR4";
+
+/** The trusted comment the release signature carries for `tag`. */
+export const signedComment = (tag: string) => `mcp-recall ${tag} SHA256SUMS`;
 
 export class UpdateError extends Error {}
 
@@ -175,8 +191,10 @@ export interface UpdateDeps {
   execPath: string;
   asset: string;
   base: string;
-  /** True when RECALL_RELEASES_URL set the base: such a copy carries no attestation. */
+  /** True when RECALL_RELEASES_URL set the base: such a copy carries no attestation or signature. */
   custom: boolean;
+  /** The minisign public key SHA256SUMS must be signed with; {@link RELEASE_PUBLIC_KEY} live. */
+  publicKey: string;
   fetch: typeof fetch;
   verifyAttestation: VerifyAttestation;
   /** What `<bin> --version` prints, or null when it does not run. */
@@ -189,7 +207,9 @@ export interface UpdateDeps {
 async function fetchChecked(d: UpdateDeps, tag: string): Promise<Uint8Array> {
   // Pinned to the tag, not latest/download, so both files come from one release.
   const dir = `${d.base}/download/${tag}`;
-  const want = expectedSum(new TextDecoder().decode(await download(`${dir}/SHA256SUMS`, d.fetch)), d.asset);
+  const sums = await download(`${dir}/SHA256SUMS`, d.fetch);
+  await checkSignature(d, dir, sums, tag);
+  const want = expectedSum(new TextDecoder().decode(sums), d.asset);
   const bytes = await download(`${dir}/${d.asset}`, d.fetch);
   const got = sha256(bytes);
   if (got !== want) {
@@ -197,6 +217,25 @@ async function fetchChecked(d: UpdateDeps, tag: string): Promise<Uint8Array> {
   }
   d.out("Checksum matches SHA256SUMS");
   return bytes;
+}
+
+async function checkSignature(d: UpdateDeps, dir: string, sums: Uint8Array, tag: string): Promise<void> {
+  if (d.custom) {
+    d.out("Signature not checked: RECALL_RELEASES_URL is set");
+    return;
+  }
+  const sig = new TextDecoder().decode(await download(`${dir}/SHA256SUMS.minisig`, d.fetch));
+  let trusted: string;
+  try {
+    trusted = await verifyMinisign(sums, sig, d.publicKey);
+  } catch (err) {
+    if (!(err instanceof SignatureError)) throw err;
+    throw new UpdateError(`the release signature check failed: ${err.message}. Nothing was changed.`);
+  }
+  if (trusted !== signedComment(tag)) {
+    throw new UpdateError(`the release signature is for "${trusted}", not ${tag}. Nothing was changed.`);
+  }
+  d.out(`Signature verified: SHA256SUMS is signed with mcp-recall's release key for ${tag}`);
 }
 
 /**
@@ -298,6 +337,7 @@ export function packageUpdateHint(modulePath: string): string[] {
 function liveDeps(current: string, asset: string, base: string, custom: boolean): UpdateDeps {
   return {
     current, asset, base, custom,
+    publicKey: RELEASE_PUBLIC_KEY,
     execPath: realpathSync(process.execPath),
     fetch,
     verifyAttestation: ghAttestation(),
@@ -321,7 +361,7 @@ export async function updateCommand(current: string): Promise<void> {
     return;
   }
   const { base, custom } = releasesBase();
-  if (custom) console.error(`WARNING: RECALL_RELEASES_URL is set: updating from ${base}, with no attestation check`);
+  if (custom) console.error(`WARNING: RECALL_RELEASES_URL is set: updating from ${base}, with no signature or attestation check`);
   const outcome = await updateBinary(liveDeps(current, asset, base, custom));
   if (outcome === "updated") {
     console.log(

@@ -58,7 +58,7 @@ const installed = () => path.join(home, ".local", "bin", "mcp-recall");
  * /releases/download/<tag>/, so a run that reads latest/download fails.
  * Async: the server answers on this process's event loop.
  */
-async function runAgainstServer(tag: string): Promise<{ code: number | null; out: string }> {
+async function runAgainstServer(tag: string, pathPrefix = ""): Promise<{ code: number | null; out: string }> {
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -74,7 +74,7 @@ async function runAgainstServer(tag: string): Promise<{ code: number | null; out
   });
   try {
     const p = Bun.spawn(["sh", SCRIPT], {
-      env: { HOME: home, PATH: "/usr/local/bin:/usr/bin:/bin", RECALL_RELEASES_URL: `http://127.0.0.1:${server.port}/releases` },
+      env: { HOME: home, PATH: `${pathPrefix}/usr/local/bin:/usr/bin:/bin`, RECALL_RELEASES_URL: `http://127.0.0.1:${server.port}/releases` },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -210,6 +210,63 @@ describe.skipIf(process.platform === "win32" || !ASSET)("install.sh", () => {
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("reports 9.9.9, but the release is v10.0.0");
     expect(existsSync(installed())).toBe(false);
+  });
+
+  describe("SHA256SUMS signature (#513)", () => {
+    /** A stand-in minisign on PATH: prints `comment` as the trusted comment and exits `code`, recording its arguments. */
+    function fakeMinisign(comment: string, code = 0): string {
+      const bin = path.join(root, "minisign-bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(path.join(bin, "minisign"),
+        `#!/bin/sh\nprintf '%s\\n' "$*" > "$HOME/minisign-args"\nprintf '%s\\n' '${comment}'\nexit ${code}\n`, { mode: 0o755 });
+      return `${bin}:`;
+    }
+    const signed = () => writeFileSync(path.join(dl, "SHA256SUMS.minisig"), "signature\n");
+
+    test("checks the signature for the release's tag with the built-in key", async () => {
+      publish();
+      signed();
+      const r = await runAgainstServer("v9.9.9", fakeMinisign("mcp-recall v9.9.9 SHA256SUMS"));
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("signature verified: SHA256SUMS is signed with mcp-recall's release key for v9.9.9");
+      const key = /^RELEASE_PUBLIC_KEY=(.+)$/m.exec(readFileSync(SCRIPT, "utf8"))![1]!;
+      expect(readFileSync(path.join(home, "minisign-args"), "utf8")).toContain(`-V -Q -m `);
+      expect(readFileSync(path.join(home, "minisign-args"), "utf8").trim().endsWith(`-P ${key}`)).toBe(true);
+    });
+
+    test("refuses a signature for another release", async () => {
+      publish();
+      signed();
+      const r = await runAgainstServer("v9.9.9", fakeMinisign("mcp-recall v9.9.8 SHA256SUMS"));
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain(`signed for "mcp-recall v9.9.8 SHA256SUMS", not v9.9.9`);
+      expect(existsSync(installed())).toBe(false);
+    });
+
+    test("refuses when minisign rejects the signature", async () => {
+      publish();
+      signed();
+      const r = await runAgainstServer("v9.9.9", fakeMinisign("", 1));
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("the signature check of SHA256SUMS failed");
+      expect(existsSync(installed())).toBe(false);
+    });
+
+    test.skipIf(Bun.which("minisign", { PATH: "/usr/local/bin:/usr/bin:/bin" }) !== null)(
+      "says it did not check when minisign is not installed", async () => {
+      publish();
+      signed();
+      const r = await runAgainstServer("v9.9.9");
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("signature not checked: minisign is not installed");
+    });
+
+    test("skips an unsigned test copy but says so", async () => {
+      publish();
+      const r = await runAgainstServer("v9.9.9", fakeMinisign("unused"));
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("signature not checked: RECALL_RELEASES_URL is set and its copy has no signature");
+    });
   });
 
   test("notes another mcp-recall earlier on PATH", () => {

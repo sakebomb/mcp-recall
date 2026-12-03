@@ -6,16 +6,20 @@
 #   1. picks the release binary for this OS and CPU (Linux or macOS; x64 or arm64)
 #   2. downloads it and SHA256SUMS from the latest release's tag; refuses on a
 #      mismatch, which catches a corrupt or partial download
-#   3. when gh is installed and logged in, checks the binary's build-provenance
-#      attestation: built by this repo's publish.yml from that tag. This is the
-#      tamper check, since the binary and SHA256SUMS come from one place
-#   4. checks that the binary runs and reports that tag's version, then
+#   3. when minisign is installed, checks SHA256SUMS's signature with the
+#      release key below, for that tag (#513). This script is itself a release
+#      file, so the check guards against a swapped binary only when the script
+#      came from somewhere else, such as the repository at a tag
+#   4. when gh is installed and logged in, checks the binary's build-provenance
+#      attestation: built by this repo's publish.yml from that tag
+#   5. checks that the binary runs and reports that tag's version, then
 #      installs it as ~/.local/bin/mcp-recall
-#   5. runs `mcp-recall install`, which registers it with Claude Code
+#   6. runs `mcp-recall install`, which registers it with Claude Code
 #
 # RECALL_INSTALL_DIR   install somewhere other than ~/.local/bin (absolute path)
 # RECALL_RELEASES_URL  for testing only: a file:// or http://localhost copy of
-#                      the releases. The attestation is not checked then
+#                      the releases. The attestation is not checked then, nor
+#                      the signature when the copy has none
 #
 # Everything runs from main, called on the last line, so a download cut short
 # runs nothing. Windows: see docs/install.md, Option D.
@@ -24,6 +28,8 @@ set -eu
 REPO=sakebomb/mcp-recall
 DOCS="https://github.com/$REPO/blob/main/docs/install.md#option-d--standalone-binary-no-bun"
 SIGNER="https://github.com/$REPO/.github/workflows/publish.yml"
+# minisign public key that signs each release's SHA256SUMS; src/update/index.ts holds the same.
+RELEASE_PUBLIC_KEY=RWRQOnOUquwiIjDz8w71UAq9z8GnmxQx8/F0xF4xVn5714znksHwBSR4
 
 say() { printf 'mcp-recall: %s\n' "$*"; }
 die() { printf 'mcp-recall: error: %s\n' "$*" >&2; exit 1; }
@@ -106,6 +112,29 @@ sha256_of() {
   fi
 }
 
+# The trusted comment names the tag, so an older release's signed SHA256SUMS
+# cannot be served as this one's.
+check_signature() {
+  if ! command -v minisign >/dev/null 2>&1; then
+    say "signature not checked: minisign is not installed (https://jedisct1.github.io/minisign/). The checksum was."
+    return
+  fi
+  if [ -z "$3" ]; then
+    say "signature not checked: this release copy has no tag"
+    return
+  fi
+  if ! curl -fsSL --proto "$PROTO" -o "$1.minisig" "$2/SHA256SUMS.minisig" 2>/dev/null; then
+    [ -n "${RECALL_RELEASES_URL:-}" ] || die "the release has no SHA256SUMS.minisig (it may still be uploading: retry in a few minutes); nothing was installed"
+    say "signature not checked: RECALL_RELEASES_URL is set and its copy has no signature"
+    return
+  fi
+  trusted=$(minisign -V -Q -m "$1" -x "$1.minisig" -P "$RELEASE_PUBLIC_KEY" 2>/dev/null) ||
+    die "the signature check of SHA256SUMS failed; nothing was installed"
+  [ "$trusted" = "mcp-recall $3 SHA256SUMS" ] ||
+    die "SHA256SUMS is signed for \"$trusted\", not $3; nothing was installed"
+  say "signature verified: SHA256SUMS is signed with mcp-recall's release key for $3"
+}
+
 # Pinned to publish.yml at this release's tag, so a file built elsewhere, from
 # a branch, or for another release fails.
 check_attestation() {
@@ -164,6 +193,7 @@ main() {
 
   say "downloading $asset${tag:+ $tag}"
   fetch "$from/SHA256SUMS" "$tmp/SHA256SUMS"
+  check_signature "$tmp/SHA256SUMS" "$from" "$tag"
   fetch "$from/$asset" "$tmp/$asset"
   want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS")
   [ -n "$want" ] || die "SHA256SUMS lists no $asset; nothing was installed"

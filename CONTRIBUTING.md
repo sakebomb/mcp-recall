@@ -95,15 +95,24 @@ Release-morning steps:
 
    `notes.md` is the release's dated `CHANGELOG.md` section, copied into a file.
 
-   `git config tag.gpgsign true` makes every `git tag -a` sign as well. The release runs `publish.yml`, which checks the tag matches `package.json` and stages the package on npm. It also attests the binaries and `install.sh` and attaches them with `SHA256SUMS`.
+   `git config tag.gpgsign true` makes every `git tag -a` sign as well. The release runs `publish.yml`, which checks the tag matches `package.json` and stages the package on npm. Its `sign` job then waits for your approval of the `release-signing` environment, and signs `SHA256SUMS` with the release key ([Release signing key](#release-signing-key)). Only then does it attest the binaries and `install.sh` and attach them with `SHA256SUMS` and its signature.
 4. Approve the staged version with 2FA: `npm stage list mcp-recall`, then `npm stage approve <stage-id>`, or approve it on npmjs.com. Nothing reaches npm until then. CI cannot approve, and the trusted publisher is stage-only, so CI cannot publish directly either.
 5. Verify from a real download: `gh workflow run verify-release.yml`. It checks that the release tag is signed. On each platform's own runner, it then:
    - downloads the release's binaries and checks them against `SHA256SUMS`
+   - checks the signature on `SHA256SUMS` with the code `mcp-recall update` uses
    - verifies their attestation
    - runs the one-line `install.sh` and install Option D
    - runs the binary checks and the macOS Gatekeeper workaround
 
    It also installs the npm package in a clean project and checks its provenance. Run it after approval, since the npm job fails until the version is live.
+
+### Release signing key
+
+Each release's `SHA256SUMS` is signed with one [minisign](https://jedisct1.github.io/minisign/) key (#513). Its public half is `RELEASE_PUBLIC_KEY` in `src/update/index.ts` and in `install.sh`; a test keeps the two equal. Its secret half is the `MINISIGN_SECRET_KEY` secret of the `release-signing` environment, which requires the maintainer's approval and is limited to release tags, so no other workflow run can sign.
+
+The secret is stored without a password (`minisign -G -W`), since the job cannot type one: the environment's approval and secret storage protect it instead. Keep an offline copy of the secret key, since losing it forces a rotation.
+
+**Rotating the key.** `mcp-recall update` goes straight to the latest release, so a user may skip any number of releases. A release signed with a new key is refused by every binary that holds only the old one. A rotation therefore needs `RELEASE_PUBLIC_KEY` to become a list holding both keys, shipped in a release signed with the old key, and then enough time for users to update through it. Until then, users on older binaries must reinstall. Rotate only if the secret key may have leaked.
 
 ## Contributing a profile
 
