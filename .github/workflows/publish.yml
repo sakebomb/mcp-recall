@@ -173,8 +173,16 @@ jobs:
           name: standalone-binaries
           path: dist
 
-      - name: Install minisign
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends minisign
+      # Pinned by checksum, not taken from apt: this job holds the secret key. The
+      # tarball's minisign signature was checked against the key minisign's README
+      # publishes when this pin was set.
+      - name: Install minisign 0.12
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/minisign.tar.gz" https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz
+          echo "9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73  $RUNNER_TEMP/minisign.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/minisign.tar.gz" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign
+          sudo install -m 755 "$RUNNER_TEMP/minisign-linux/x86_64/minisign" /usr/local/bin/minisign
+          minisign -v
 
       # Checked against the key install.sh carries (the same as src/update's, by
       # test), so a signature from any other key fails here, not on users' machines.
