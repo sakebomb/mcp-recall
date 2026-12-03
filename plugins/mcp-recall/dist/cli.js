@@ -14146,30 +14146,12 @@ function deliveredText(hookStdout) {
 }
 async function runSelfTest(command, env = {}, timeoutMs = TIMEOUT_MS) {
   const dir = mkdtempSync(join10(tmpdir2(), "mcp-recall-self-test-"));
-  let timer;
   try {
     const log2 = syntheticGitLog();
-    const proc = Bun.spawn(["sh", "-c", command], {
-      cwd: dir,
-      stdin: new TextEncoder().encode(selfTestPayload(dir, log2)),
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, ...env, RECALL_DB_PATH: join10(dir, "self-test.db") }
-    });
-    const out = proc.stdout.getReader();
-    const err = proc.stderr.getReader();
-    const timedOut = new Promise((done) => {
-      timer = setTimeout(() => done("timeout"), timeoutMs);
-    });
-    const finished = Promise.all([readAll(out), readAll(err), proc.exited]);
-    const winner = await Promise.race([finished, timedOut]);
-    if (winner === "timeout") {
-      proc.kill();
-      out.cancel().catch(() => {});
-      err.cancel().catch(() => {});
+    const run = await runHookCommand(command, selfTestPayload(dir, log2), dir, { ...env, RECALL_DB_PATH: join10(dir, "self-test.db") }, timeoutMs);
+    if (run === "timeout")
       return { ok: false, reason: `the hook did not finish within ${timeoutMs / 1000}s` };
-    }
-    const [stdout, stderr, code] = winner;
+    const { stdout, stderr, code } = run;
     if (code !== 0) {
       const first = stderr.trim().split(`
 `)[0] ?? "";
@@ -14183,8 +14165,36 @@ async function runSelfTest(command, env = {}, timeoutMs = TIMEOUT_MS) {
   } catch (e) {
     return { ok: false, reason: `could not run the hook: ${e instanceof Error ? e.message : String(e)}` };
   } finally {
-    clearTimeout(timer);
     rmSync3(dir, { recursive: true, force: true });
+  }
+}
+async function runHookCommand(command, payload, cwd, env, timeoutMs = TIMEOUT_MS) {
+  let timer;
+  const proc = Bun.spawn(["sh", "-c", command], {
+    cwd,
+    stdin: new TextEncoder().encode(payload),
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, ...env }
+  });
+  const out = proc.stdout.getReader();
+  const err = proc.stderr.getReader();
+  try {
+    const timedOut = new Promise((done) => {
+      timer = setTimeout(() => done("timeout"), timeoutMs);
+    });
+    const finished = Promise.all([readAll(out), readAll(err), proc.exited]);
+    const winner = await Promise.race([finished, timedOut]);
+    if (winner === "timeout") {
+      proc.kill();
+      out.cancel().catch(() => {});
+      err.cancel().catch(() => {});
+      return "timeout";
+    }
+    const [stdout, stderr, code] = winner;
+    return { stdout, stderr, code };
+  } finally {
+    clearTimeout(timer);
   }
 }
 async function readAll(reader) {
@@ -14214,6 +14224,74 @@ function formatSelfTest(r) {
 }
 var TIMEOUT_MS = 1e4, COMMITS = 60;
 var init_self_test = () => {};
+
+// src/install/rtk-overlap.ts
+import { mkdtempSync as mkdtempSync2, rmSync as rmSync4 } from "fs";
+import { tmpdir as tmpdir3 } from "os";
+import { join as join11 } from "path";
+function matcherCoversBash(matcher) {
+  if (matcher === undefined || matcher === "" || matcher === "*")
+    return true;
+  if (typeof matcher !== "string")
+    return false;
+  if (/^[A-Za-z0-9_\-\s,|]*$/.test(matcher)) {
+    return matcher.split(/[|,]/).some((name) => name.trim() === "Bash");
+  }
+  try {
+    return new RegExp(matcher).test("Bash");
+  } catch {
+    return false;
+  }
+}
+function rtkBashPostToolUseCommands(entries) {
+  if (!Array.isArray(entries))
+    return [];
+  return entries.flatMap((entry) => {
+    const { matcher, hooks } = entry ?? {};
+    if (!matcherCoversBash(matcher) || !Array.isArray(hooks))
+      return [];
+    return hooks.map((h) => h?.command).filter((c) => typeof c === "string" && RTK_HOOK.test(c));
+  });
+}
+async function checkRtkOverlap(postToolUse, cwd = process.cwd(), run = runHookCommand) {
+  const command = rtkBashPostToolUseCommands(postToolUse)[0];
+  if (command === undefined)
+    return { kind: "none" };
+  const dir = mkdtempSync2(join11(tmpdir3(), "mcp-recall-rtk-check-"));
+  try {
+    const env = { RTK_DB_PATH: join11(dir, "rtk.db"), RTK_RECALL_DB: join11(dir, "recall.db") };
+    const result = await run(command, selfTestPayload(cwd, syntheticGitLog()), cwd, env);
+    if (result === "timeout")
+      return { kind: "unknown", command, reason: "rtk's hook did not finish" };
+    if (result.code !== 0)
+      return { kind: "unknown", command, reason: `rtk's hook exited with code ${result.code}` };
+    return deliveredText(result.stdout) === null ? { kind: "none" } : { kind: "overlap", command };
+  } catch (e) {
+    return { kind: "unknown", command, reason: `could not run rtk's hook: ${e instanceof Error ? e.message : String(e)}` };
+  } finally {
+    rmSync4(dir, { recursive: true, force: true });
+  }
+}
+function formatRtkOverlap(r) {
+  if (r.kind === "none")
+    return [];
+  const fix = "add [override.term-default] enabled = false to rtk's pipeline.toml; see docs/install.md#running-alongside-rtk";
+  if (r.kind === "overlap") {
+    return [
+      "rtk: its PostToolUse hook also rewrites Bash output, so Claude gets whichever summary finishes last",
+      `\u2192 To leave Bash output to mcp-recall, ${fix}`
+    ];
+  }
+  return [
+    `rtk: could not tell whether its PostToolUse hook rewrites Bash output (${r.reason})`,
+    `\u2192 If it does, ${fix}`
+  ];
+}
+var RTK_HOOK;
+var init_rtk_overlap = __esm(() => {
+  init_self_test();
+  RTK_HOOK = /(?:^|[\s/"'])rtk["']?\s+hook\b/;
+});
 
 // src/install/index.ts
 var exports_install = {};
@@ -14982,7 +15060,8 @@ async function statusCommand(opts = {}) {
     launch = detectLaunch(),
     piDir = defaultPiDir(),
     opencodeDir = defaultOpencodeDir(),
-    selfTest = runSelfTest
+    selfTest = runSelfTest,
+    rtkCheck = checkRtkOverlap
   } = opts;
   const claudeJson = await readJsonFile(claudeJsonPath2);
   const settings = await readJsonFile(settingsPath);
@@ -15028,6 +15107,10 @@ async function statusCommand(opts = {}) {
   for (const a of fileAgents(piDir, opencodeDir))
     await printFileAgentStatus(a, launch);
   await printSelfTest(ourHookCommands(hooks["PostToolUse"], ours.PostToolUse)[0], plugin, selfTest);
+  const [rtkLine, ...rtkMore] = formatRtkOverlap(await rtkCheck(hooks["PostToolUse"]));
+  if (rtkLine)
+    console.log(`  ${YELLOW}!${RESET2} ${rtkLine}${rtkMore.map((l) => `
+    ${l}`).join("")}`);
   console.log("");
   const profiles = loadProfiles();
   if (profiles.length === 0) {
@@ -15071,6 +15154,7 @@ var init_install = __esm(() => {
   init_claude_paths();
   init_expectations();
   init_self_test();
+  init_rtk_overlap();
   RUNNER_CACHES = [
     ["npx", /[\\/]_npx[\\/]/],
     ["bunx", /[\\/]\.bunx-[^\\/]*[\\/]/],
@@ -15101,7 +15185,7 @@ __export(exports_update, {
   DEFAULT_RELEASES: () => DEFAULT_RELEASES
 });
 import { createHash as createHash5 } from "crypto";
-import { chmodSync, existsSync as existsSync7, mkdtempSync as mkdtempSync2, realpathSync as realpathSync2, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "fs";
+import { chmodSync, existsSync as existsSync7, mkdtempSync as mkdtempSync3, realpathSync as realpathSync2, renameSync as renameSync2, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
 import path5 from "path";
 function assetName(platform = process.platform, arch = process.arch) {
   const os5 = { linux: "linux", darwin: "darwin", win32: "windows" }[platform];
@@ -15242,14 +15326,14 @@ async function fetchChecked(d, tag) {
 function stage(binDir, bytes2) {
   let dir = null;
   try {
-    dir = mkdtempSync2(path5.join(binDir, ".mcp-recall-update-"));
+    dir = mkdtempSync3(path5.join(binDir, ".mcp-recall-update-"));
     const file = path5.join(dir, "mcp-recall");
     writeFileSync4(file, bytes2, { mode: 493, flag: "wx" });
     chmodSync(file, 493);
     return dir;
   } catch (err) {
     if (dir)
-      rmSync4(dir, { recursive: true, force: true });
+      rmSync5(dir, { recursive: true, force: true });
     const code = err.code ?? String(err);
     throw new UpdateError(`cannot write to ${binDir} (${code}); nothing was changed. Re-run as a user who can write there, ` + `or reinstall into a directory you own: ${INSTALL_DOCS}`);
   }
@@ -15282,7 +15366,7 @@ async function updateBinary(d) {
     }
     renameSync2(staged, d.execPath);
   } finally {
-    rmSync4(stageDir, { recursive: true, force: true });
+    rmSync5(stageDir, { recursive: true, force: true });
   }
   d.out(`Replaced ${d.execPath}`);
   const code = d.runInstall(d.execPath);
@@ -15386,7 +15470,7 @@ __export(exports_discover, {
 });
 import { Database as Database4 } from "bun:sqlite";
 import { existsSync as existsSync8, readdirSync as readdirSync6 } from "fs";
-import { join as join11 } from "path";
+import { join as join12 } from "path";
 function hasHandlerColumn(db) {
   const cols = db.prepare(`PRAGMA table_info(stored_outputs)`).all();
   return cols.some((c) => c.name === "handler");
@@ -15451,7 +15535,7 @@ function storeFiles(all, cwd = process.cwd()) {
   const dir = dataDir();
   if (!existsSync8(dir))
     return [];
-  return readdirSync6(dir).filter((n) => n.endsWith(".db")).map((n) => join11(dir, n));
+  return readdirSync6(dir).filter((n) => n.endsWith(".db")).map((n) => join12(dir, n));
 }
 function pct(part, whole) {
   return whole > 0 ? `${(part / whole * 100).toFixed(0)}%` : "\u2014";
@@ -16539,7 +16623,7 @@ function deliveredBytes(summary, originalSize, hints) {
 
 // src/cli.ts
 init_log();
-import { join as join12 } from "path";
+import { join as join13 } from "path";
 async function getVersion() {
   const pkg = await Promise.resolve().then(() => __toESM(require_package(), 1));
   return pkg.version;
@@ -16916,7 +17000,7 @@ async function main() {
     process.exit(0);
   }
   if (subcommand === "serve") {
-    await import(join12(import.meta.dir, import.meta.path.endsWith(".js") ? "server.js" : "server.ts"));
+    await import(join13(import.meta.dir, import.meta.path.endsWith(".js") ? "server.js" : "server.ts"));
     return;
   }
   if (subcommand === "gc") {

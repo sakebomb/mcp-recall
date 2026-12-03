@@ -71,30 +71,13 @@ export async function runSelfTest(
   command: string, env: Record<string, string> = {}, timeoutMs = TIMEOUT_MS,
 ): Promise<SelfTestResult> {
   const dir = mkdtempSync(join(tmpdir(), "mcp-recall-self-test-"));
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const log = syntheticGitLog();
-    const proc = Bun.spawn(["sh", "-c", command], {
-      cwd: dir,
-      stdin: new TextEncoder().encode(selfTestPayload(dir, log)),
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, ...env, RECALL_DB_PATH: join(dir, "self-test.db") },
-    });
-    const out = proc.stdout.getReader();
-    const err = proc.stderr.getReader();
-    // The whole run is bounded, not just sh: a hung child of the hook keeps the
-    // pipes open after sh is killed, and waiting on them would hang status.
-    const timedOut = new Promise<"timeout">((done) => { timer = setTimeout(() => done("timeout"), timeoutMs); });
-    const finished = Promise.all([readAll(out), readAll(err), proc.exited]);
-    const winner = await Promise.race([finished, timedOut]);
-    if (winner === "timeout") {
-      proc.kill();
-      void out.cancel().catch(() => {});
-      void err.cancel().catch(() => {});
-      return { ok: false, reason: `the hook did not finish within ${timeoutMs / 1000}s` };
-    }
-    const [stdout, stderr, code] = winner;
+    const run = await runHookCommand(
+      command, selfTestPayload(dir, log), dir, { ...env, RECALL_DB_PATH: join(dir, "self-test.db") }, timeoutMs,
+    );
+    if (run === "timeout") return { ok: false, reason: `the hook did not finish within ${timeoutMs / 1000}s` };
+    const { stdout, stderr, code } = run;
     if (code !== 0) {
       const first = stderr.trim().split("\n")[0] ?? "";
       return { ok: false, reason: `the hook exited with code ${code}${first ? `: ${first}` : ""}` };
@@ -107,8 +90,45 @@ export async function runSelfTest(
   } catch (e) {
     return { ok: false, reason: `could not run the hook: ${e instanceof Error ? e.message : String(e)}` };
   } finally {
-    clearTimeout(timer);
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export interface HookRun { stdout: string; stderr: string; code: number }
+
+/**
+ * Runs a hook command line as Claude Code does, `payload` on stdin, with `env`
+ * added to this process's. Throws when the command cannot be started.
+ */
+export async function runHookCommand(
+  command: string, payload: string, cwd: string, env: Record<string, string>, timeoutMs = TIMEOUT_MS,
+): Promise<HookRun | "timeout"> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const proc = Bun.spawn(["sh", "-c", command], {
+    cwd,
+    stdin: new TextEncoder().encode(payload),
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, ...env },
+  });
+  const out = proc.stdout.getReader();
+  const err = proc.stderr.getReader();
+  try {
+    // The whole run is bounded, not just sh: a hung child of the hook keeps the
+    // pipes open after sh is killed, and waiting on them would hang status.
+    const timedOut = new Promise<"timeout">((done) => { timer = setTimeout(() => done("timeout"), timeoutMs); });
+    const finished = Promise.all([readAll(out), readAll(err), proc.exited]);
+    const winner = await Promise.race([finished, timedOut]);
+    if (winner === "timeout") {
+      proc.kill();
+      void out.cancel().catch(() => {});
+      void err.cancel().catch(() => {});
+      return "timeout";
+    }
+    const [stdout, stderr, code] = winner;
+    return { stdout, stderr, code };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

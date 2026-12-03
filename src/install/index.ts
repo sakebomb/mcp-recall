@@ -26,6 +26,7 @@ import { formatBytes } from "../format";
 import { claudeConfigDir, claudeJsonPath as claudeJsonFile, tildePath } from "../claude-paths";
 import { scanServers, whatHappensNext } from "./expectations";
 import { formatSelfTest, pluginHookCommand, runSelfTest, type SelfTestResult } from "./self-test";
+import { checkRtkOverlap, formatRtkOverlap, type RtkOverlap } from "./rtk-overlap";
 
 // ── Utilities ────────────────────────────────────────────────────────────────
 
@@ -1031,6 +1032,8 @@ export interface StatusOptions {
   opencodeDir?: string;
   /** Runs the registered hook for the self-test; defaults to {@link runSelfTest}. */
   selfTest?: (command: string, env: Record<string, string>) => Promise<SelfTestResult>;
+  /** Whether rtk's hook also rewrites Bash output; defaults to {@link checkRtkOverlap}. */
+  rtkCheck?: (postToolUse: unknown) => Promise<RtkOverlap>;
 }
 
 /**
@@ -1064,6 +1067,7 @@ export async function statusCommand(opts: StatusOptions = {}): Promise<void> {
     piDir          = defaultPiDir(),
     opencodeDir    = defaultOpencodeDir(),
     selfTest       = runSelfTest,
+    rtkCheck       = checkRtkOverlap,
   } = opts;
 
   // Config entries
@@ -1112,6 +1116,8 @@ export async function statusCommand(opts: StatusOptions = {}): Promise<void> {
   for (const a of fileAgents(piDir, opencodeDir)) await printFileAgentStatus(a, launch);
 
   await printSelfTest(ourHookCommands(hooks["PostToolUse"], ours.PostToolUse)[0], plugin, selfTest);
+  const [rtkLine, ...rtkMore] = formatRtkOverlap(await rtkCheck(hooks["PostToolUse"]));
+  if (rtkLine) console.log(`  ${YELLOW}!${RESET} ${rtkLine}${rtkMore.map((l) => `\n    ${l}`).join("")}`);
 
   // Profiles
   console.log("");
