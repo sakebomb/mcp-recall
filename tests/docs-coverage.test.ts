@@ -109,7 +109,7 @@ describe("docs coverage: environment variables", () => {
     for (const file of new Glob("**/*.ts").scanSync("src")) {
       source += readFileSync(join("src", file), "utf8");
     }
-    const used = [...new Set([...source.matchAll(/RECALL_[A-Z_]+/g)].map((m) => m[0]))].filter(
+    const used = [...new Set([...source.matchAll(/\bRECALL_[A-Z_]+/g)].map((m) => m[0]))].filter(
       (v) => !INTERNAL_ENV_VARS.has(v),
     );
     const documented = [...section(configDoc, "Environment variables").matchAll(/^\|\s*`(RECALL_[A-Z_]+)`/gm)].map((m) => m[1]);

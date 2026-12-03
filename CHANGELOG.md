@@ -6,6 +6,21 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- **`mcp-recall status` warns when rtk's PostToolUse hook also rewrites Bash
+  output** ([#517](https://github.com/sakebomb/mcp-recall/issues/517)). Claude
+  Code runs both hooks in parallel on the original output and keeps whichever
+  replacement finishes last, so Claude could get either summary. status runs
+  rtk's registered hook on its self-test output, with rtk's stores pointed at
+  a throwaway directory, and names the one-line rtk setting that leaves Bash
+  output to mcp-recall.
+
+### Changed
+
+- **Running alongside rtk is checked against rtk 1.3.0**, including its
+  optional `rtk:posthook` pipeline ([docs/install.md](docs/install.md#running-alongside-rtk)).
+
 ## [1.23.0] — 2026-12-03
 
 ### Added

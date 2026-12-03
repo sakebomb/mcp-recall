@@ -228,14 +228,32 @@ mcp-recall profiles update
 
 ## Running alongside rtk
 
-[rtk](https://github.com/rtk-ai/rtk)'s hook rewrites a Bash command before it runs (`cat f` → `rtk read f`, `git diff` → `rtk git diff`), so mcp-recall sees rtk's output, not the command's. Measured with rtk 1.0.1:
+[rtk](https://github.com/rtk-ai/rtk)'s default hook rewrites a Bash command before it runs (`cat f` → `rtk read f`, `git diff` → `rtk git diff`), so mcp-recall sees rtk's output, not the command's. Checked with rtk 1.3.0:
 
 - **Reads stay reads.** `rtk read`, `rtk recall` and an rtk-run `git diff` are content reads: delivered whole up to 8 KB, body kept above it.
 - **rtk's output gets the shell fallback**, never a handler for the raw command. rtk reshapes output (its `grep` prints a sample under its true total), and a parser for the raw shape would report a wrong count. So an rtk-run command is summarized less finely than mcp-recall alone would: a large `rtk git diff` gets a 25-line head (body kept) rather than a per-file summary.
 - **rtk's recovery hints survive.** A summary that cuts a line holding `rtk recall <hash>` or `[full diff: rtk … --no-compact]` appends it.
 - **Analytics stay per command**: fingerprints read `rtk git diff`, `rtk read`, not `rtk`.
 
-rtk's optional PostToolUse pipeline (`rtk:posthook`) also rewrites tool output; running it alongside mcp-recall has not been tested.
+### With rtk's PostToolUse pipeline
+
+rtk's optional `rtk:posthook` pipeline, enabled in its `pipeline.toml`, registers a second PostToolUse hook, on `Bash|Read|Grep|Glob|WebFetch|WebSearch`. It never touches MCP results, and it leaves output of commands rtk ran alone. On any other Bash command, both hooks rewrite the same output:
+
+- Claude Code runs the two hooks in parallel, each on the original output, and Claude gets the replacement from **whichever finishes last**. The other is discarded.
+- Which hook finishes last varies with the output and the machine. When rtk's does, Claude sees rtk's cut without the `[recall:…]` header. mcp-recall has still stored the output, and its stats still count the call as summarized.
+
+To leave Bash output to mcp-recall, turn off the pipeline's rule for commands rtk did not run. rtk's other rules (reads, search, web) stay on:
+
+```toml
+# rtk's pipeline.toml (~/.config/rtk/pipeline.toml on Linux)
+[pipeline]
+extends = ["rtk:posthook"]
+
+[override.term-default]
+enabled = false
+```
+
+`mcp-recall status` checks this: it runs the rtk hook registered in your user `settings.json` on its self-test output, with rtk's stores pointed at a throwaway directory, and warns when rtk rewrites it. An rtk hook registered in a project's settings is not checked.
 
 ---
 

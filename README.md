@@ -240,7 +240,7 @@ Each project gets its own SQLite database under `~/.local/share/mcp-recall/`. `m
 
 - **Credentials are never stored.** Password-manager MCPs (1Password, Bitwarden, Vault and others) are blocked by name, credential-like tool names (`*secret*`, `*token*`, `*api_key*`, …) by pattern, and every output is scanned for secrets (PEM headers, GitHub PATs, AWS keys) before any write. A tool blocked by mistake goes in `denylist.allowlist`. Full lists: [SECURITY.md](SECURITY.md).
 - **Everything stays on your machine**, in `~/.local/share/mcp-recall/`. Nothing is sent anywhere. The database holds full tool outputs, so treat it accordingly. `recall__forget(all: true, confirmed: true)` wipes the current project; deleting the directory wipes everything.
-- **Running alongside rtk:** its command-rewriting hook was measured with mcp-recall, and the [install guide](docs/install.md#running-alongside-rtk) says what changes. Its PostToolUse pipeline is untested.
+- **Running alongside rtk:** its command-rewriting hook works with mcp-recall as is. Its optional PostToolUse pipeline also rewrites some Bash output, and Claude gets whichever summary finishes last: the [install guide](docs/install.md#with-rtks-posttooluse-pipeline) gives the one-line rtk setting that leaves Bash to mcp-recall, and `mcp-recall status` warns until it is set.
 
 ### Error contract
 
