@@ -16,6 +16,14 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
   a throwaway directory, and names the one-line rtk setting that leaves Bash
   output to mcp-recall.
 
+- **`mcp-recall status` lists other PostToolUse hooks on the same output**
+  ([#521](https://github.com/sakebomb/mcp-recall/issues/521)). Any hook whose
+  matcher covers Bash or MCP tools, from user `settings.json` or an enabled
+  plugin, is named with where it is registered: if it rewrites that output,
+  Claude gets whichever summary finishes last. They are listed, not run. The
+  install guide says how to give each kind of output one owner, including
+  mcp-recall's denylist to hand it to the other tool.
+
 ### Changed
 
 - **Running alongside rtk is checked against rtk 1.3.0**, including its

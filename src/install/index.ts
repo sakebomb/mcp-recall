@@ -26,7 +26,8 @@ import { formatBytes } from "../format";
 import { claudeConfigDir, claudeJsonPath as claudeJsonFile, tildePath } from "../claude-paths";
 import { scanServers, whatHappensNext } from "./expectations";
 import { formatSelfTest, pluginHookCommand, runSelfTest, type SelfTestResult } from "./self-test";
-import { checkRtkOverlap, formatRtkOverlap, type RtkOverlap } from "./rtk-overlap";
+import { checkRtkOverlap, formatRtkOverlap, RTK_HOOK, type RtkOverlap } from "./rtk-overlap";
+import { findOtherHooks, formatOtherHooks } from "./cotenants";
 
 // ── Utilities ────────────────────────────────────────────────────────────────
 
@@ -108,7 +109,8 @@ export function shellWord(p: string): string {
 /**
  * The words of a hook command, as a POSIX shell splits them: the reverse of
  * {@link shellWord}, so `status` can find the files a hook runs (#364).
- * Handles bare words, single quotes and backslash escapes; nothing else.
+ * Handles bare words, single and double quotes and backslash escapes; nothing
+ * else. Double quotes matter for other tools' hooks (#521), which quote paths so.
  */
 export function shellWords(cmd: string): string[] {
   const words: string[] = [];
@@ -123,6 +125,15 @@ export function shellWords(cmd: string): string[] {
         if (end === -1) return words; // unterminated: not a command we wrote
         word += cmd.slice(i + 1, end);
         i = end + 1;
+      } else if (cmd[i] === '"') {
+        // Inside double quotes a backslash escapes only $ ` " \ (POSIX).
+        i++;
+        while (i < cmd.length && cmd[i] !== '"') {
+          if (cmd[i] === "\\" && '$`"\\'.includes(cmd[i + 1] ?? "")) i++;
+          word += cmd[i++];
+        }
+        if (i >= cmd.length) return words; // unterminated
+        i++;
       } else if (cmd[i] === "\\") {
         word += cmd[i + 1] ?? "";
         i += 2;
@@ -1104,7 +1115,8 @@ export async function statusCommand(opts: StatusOptions = {}): Promise<void> {
   };
 
   // A marketplace install writes none of the entries above: Claude Code runs the plugin's own (#456).
-  const plugin = findPluginInstall(await readPluginRegistry(pluginsPath), settings);
+  const registry = await readPluginRegistry(pluginsPath);
+  const plugin = findPluginInstall(registry, settings);
   const cliRegistered = serverRegistered || ssRegistered || ptuRegistered;
   if (plugin?.enabled && !cliRegistered) {
     printPluginStatus(plugin, claudeMdOk, false, claudeMdPath);
@@ -1118,6 +1130,13 @@ export async function statusCommand(opts: StatusOptions = {}): Promise<void> {
   await printSelfTest(ourHookCommands(hooks["PostToolUse"], ours.PostToolUse)[0], plugin, selfTest);
   const [rtkLine, ...rtkMore] = formatRtkOverlap(await rtkCheck(hooks["PostToolUse"]));
   if (rtkLine) console.log(`  ${YELLOW}!${RESET} ${rtkLine}${rtkMore.map((l) => `\n    ${l}`).join("")}`);
+  // Ours and rtk's (checked above) are not listed again.
+  const ownCommands = new Set(ourHookCommands(hooks["PostToolUse"], ours.PostToolUse));
+  const others = await findOtherHooks(
+    hooks["PostToolUse"], tildePath(settingsPath), registry, settings, (c) => ownCommands.has(c) || RTK_HOOK.test(c),
+  );
+  const [otherLine, ...otherMore] = formatOtherHooks(others);
+  if (otherLine) console.log(`  ${YELLOW}!${RESET} ${otherLine}${otherMore.map((l) => `\n    ${l}`).join("")}`);
 
   // Profiles
   console.log("");
