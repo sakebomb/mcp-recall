@@ -6,37 +6,38 @@ dated plan — a solo open-source project makes no delivery promises. For detail
 per-phase status, see the phase table in [CLAUDE.md](CLAUDE.md); for the shape of
 the system, [docs/architecture.md](docs/architecture.md).
 
-## Status: adoption and visible effect (since 2026-11-20)
+## Status: works alongside what users already run (since 2026-12-03)
 
 The pipeline is settled and maintained: beyond the fixes listed below, no
 changes are planned to what mcp-recall summarizes, stores or retrieves.
-Reporting on what it does is in scope. The work now is making what it already does easy to install, easy to
-see, and available in more places. Releases ship on the weekly train
+Reporting on what it does is in scope. The work now is fitting into setups
+people already have: the other tools in their hooks, the coding agent they use,
+and how they verify what they download. Releases ship on the weekly train
 ([CONTRIBUTING.md](CONTRIBUTING.md#releases)).
 
-This focus was prompted by one new user who could not tell whether the hook was
-firing ([#495](https://github.com/sakebomb/mcp-recall/issues/495)). It rests on
-the maintainer's judgment, not on a study: a tool whose effect cannot be seen is
-hard to adopt and hard to trust.
+The previous focus, adoption and visible effect, ended on 2026-12-03 when its
+last issue closed: `mcp-recall stats`, a self-test and status line, a "what
+happens next" install message, and a one-line install script all shipped in
+1.23.0. This one, like that one, rests on the maintainer's judgment, not on a
+study: someone who already runs other tools adopts one more only if it adds to
+them without breaking them.
 
 It ends when the open issues labelled
-[`adoption`](https://github.com/sakebomb/mcp-recall/labels/adoption) are closed.
+[`alongside`](https://github.com/sakebomb/mcp-recall/labels/alongside) are closed.
 The project then returns to fixes only, with other coding agents still added on
 request.
 
 Three kinds of work are in scope, beyond the fixes listed under
 [What always gets fixed](#what-always-gets-fixed):
 
-- **Showing the effect.** A user should be able to tell, without asking Claude,
-  whether the hook fires and what it saved:
-  [#495](https://github.com/sakebomb/mcp-recall/issues/495) (`mcp-recall stats`,
-  counts of every call including those passed through, a self-test in `status`,
-  a status line). Reports give measured bytes and calls only, never an
-  estimated benefit such as compactions avoided.
-- **Getting started.** Saying what to expect after install
-  ([#496](https://github.com/sakebomb/mcp-recall/issues/496)), and installing or
-  updating a release binary in one step
-  ([#497](https://github.com/sakebomb/mcp-recall/issues/497)).
+- **Other tools in the same hooks.** mcp-recall must not fight a tool that also
+  rewrites output. rtk is checked against 1.3.0, and `mcp-recall status` warns
+  when rtk's PostToolUse hook also rewrites Bash output
+  ([#517](https://github.com/sakebomb/mcp-recall/issues/517),
+  [install guide](docs/install.md#running-alongside-rtk)).
+- **Verifying a download without `gh`.** A release binary should be checkable
+  with a signature that does not depend on the release host
+  ([#513](https://github.com/sakebomb/mcp-recall/issues/513)).
 - **Running under other coding agents**, begun in
   [#458](https://github.com/sakebomb/mcp-recall/issues/458). The same hook
   pipeline serves each agent through a thin adapter that translates shapes and
@@ -45,7 +46,11 @@ Three kinds of work are in scope, beyond the fixes listed under
   [#473](https://github.com/sakebomb/mcp-recall/issues/473) records which others
   do, and the README's [Where it runs](README.md#where-it-runs) table gives each
   agent's status. An agent whose documented hooks qualify but that no maintainer
-  can test, such as Copilot CLI, is built on request.
+  can test, such as Copilot CLI, is built on request. An agent whose hooks do
+  not qualify yet, such as Codex CLI, does not hold this focus open: #473 closes
+  once every qualifying agent has an adapter or an on-request issue, and the
+  wait on Codex's upstream hooks is tracked in
+  [#519](https://github.com/sakebomb/mcp-recall/issues/519).
 
 Beyond the fixes in [What always gets fixed](#what-always-gets-fixed), changes
 to what is summarized, stored or retrieved are not planned. That follows the paired task-success studies in
