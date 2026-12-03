@@ -128,7 +128,7 @@ jobs:
 
       # Release only: install.sh accepts a tag of digits and dots alone, so the
       # stamped dry-run version (v1.2.3-dryrun.<sha>) is refused by design. ci.yml
-      # runs this smoke on every platform for each PR with the plain version.
+      # runs this smoke on every non-Windows platform for each PR with the plain version.
       - name: install.sh and update against the linux-x64 binary
         if: github.event_name == 'release'
         run: bash scripts/install-sh-smoke.sh dist/bin/mcp-recall-linux-x64
