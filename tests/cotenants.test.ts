@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import os, { tmpdir } from "os";
 import { join } from "path";
 import {
-  canReplaceOutput, commandFiles, coveredByMatcher, enabledPlugins, findOtherHooks, formatOtherHooks, matcherCovers, otherPostToolUseHooks, pluginPostToolUse,
+  canReplaceOutput, commandFiles, coveredByMatcher, enabledPlugins, findOtherHooks, formatOtherHooks, MAX_PLUGIN_FILES, matcherCovers, otherPostToolUseHooks, pluginPostToolUse,
 } from "../src/install/cotenants";
 import { statusCommand, type RecallLaunch } from "../src/install/index";
 
@@ -43,6 +43,8 @@ describe("matcherCovers / coveredByMatcher", () => {
     expect(coveredByMatcher("mcp__github__.*")).toEqual(["MCP"]);
     // An exact-name matcher like this matches no tool at all (hooks docs).
     expect(coveredByMatcher("mcp__github")).toEqual([]);
+    // But an exact list naming one MCP tool covers that tool.
+    expect(coveredByMatcher("Edit|mcp__github__create_issue")).toEqual(["MCP"]);
     expect(coveredByMatcher("Edit|Write")).toEqual([]);
   });
 });
@@ -57,6 +59,12 @@ describe("otherPostToolUseHooks", () => {
     const skip = (c: string) => c.startsWith("/opt/recall") || c.startsWith("rtk ");
     expect(otherPostToolUseHooks(entries, "settings.json", skip))
       .toEqual([{ source: "settings.json", command: "notify-send done", covers: ["Bash", "MCP"] }]);
+  });
+
+  it("names an http hook by its URL, since it can return a replacement too", () => {
+    const entries = [{ matcher: "Bash", hooks: [{ type: "http", url: "http://localhost:9/hook" }] }];
+    expect(otherPostToolUseHooks(entries, "s", none))
+      .toEqual([{ source: "s", command: "http://localhost:9/hook", covers: ["Bash"] }]);
   });
 
   it("tolerates entries of the wrong shape", () => {
@@ -161,6 +169,39 @@ describe("canReplaceOutput", () => {
     expect(await canReplaceOutput('node "${CLAUDE_PLUGIN_ROOT}/hook.mjs"', quiet)).toBe("no");
     // The command runs something outside the plugin, so clean plugin files prove nothing.
     expect(await canReplaceOutput("npx some-hook-package", quiet)).toBe("unknown");
+  });
+
+  it("is unknown when a clean file hands off to a program it does not hold", async () => {
+    const wrap = join(dir, "wrap.sh");
+    writeFileSync(wrap, `#!/bin/sh\nexec npx some-hook-package\n`);
+    expect(await canReplaceOutput(`bash ${wrap}`)).toBe("unknown");
+    const helper = join(dir, "calls-python.sh");
+    writeFileSync(helper, `#!/bin/sh\nprintf '%s' "$1" | python3 -I helper.py\n`);
+    expect(await canReplaceOutput(helper)).toBe("unknown");
+  });
+
+  it("is no for a compiled program without the field, whatever its runtime names", async () => {
+    const bin = join(dir, "hook-bin");
+    writeFileSync(bin, Buffer.concat([Buffer.from("\x7fELF\0"), Buffer.from("std::process::spawn exec")]));
+    expect(await canReplaceOutput(bin)).toBe("no");
+  });
+
+  it("is unknown when a file it names cannot be read whole", async () => {
+    const notAFile = join(dir, "a-directory");
+    mkdirSync(notAFile, { recursive: true });
+    expect(await canReplaceOutput(`${script("clean.sh", false)} ${notAFile}`)).toBe("unknown");
+  });
+
+  it("is unknown when a plugin holds code that is not read", async () => {
+    const withDeps = plugin("deps", { "node_modules/x/index.json": {} });
+    writeFileSync(join(withDeps, "hook.mjs"), `console.log("{}")\n`);
+    expect(await canReplaceOutput('node "${CLAUDE_PLUGIN_ROOT}/hook.mjs"', withDeps)).toBe("unknown");
+    const big = plugin("big", {});
+    mkdirSync(big, { recursive: true });
+    writeFileSync(join(big, "hook.mjs"), `console.log("{}")\n`);
+    expect(await canReplaceOutput('node "${CLAUDE_PLUGIN_ROOT}/hook.mjs"', big)).toBe("no");
+    for (let i = 0; i < MAX_PLUGIN_FILES; i++) writeFileSync(join(big, `f${i}.json`), "{}");
+    expect(await canReplaceOutput('node "${CLAUDE_PLUGIN_ROOT}/hook.mjs"', big)).toBe("unknown");
   });
 
   it("expands $HOME and ~ in the command", () => {

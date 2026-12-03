@@ -230,7 +230,13 @@ mcp-recall profiles update
 
 Other tools can register a PostToolUse hook that also replaces Bash or MCP output, such as context-mode and rtk's optional pipeline. When two hooks both replace one tool call's output, Claude Code runs them in parallel, each on the original output, and Claude gets the replacement from **whichever finishes last**. The other is discarded. Which one that is varies with the output and the machine, so Claude may get either tool's summary from one call to the next.
 
-`mcp-recall status` lists every other PostToolUse hook whose matcher covers Bash or MCP tools, from your user `settings.json` and from enabled plugins, with where each is registered. It does not run them, so it cannot tell whether one rewrites output or only reads it, such as a logger. A hook registered in a project's settings is not listed.
+`mcp-recall status` lists the other PostToolUse hooks whose matcher covers Bash or MCP tools, from your user `settings.json` and from enabled plugins, with where each is registered. It never runs them. Instead it searches the files a hook runs for the field a hook prints to replace output:
+
+- **replaces output**: a file holds the field.
+- **could not tell**: no file holds it, but status could not rule the hook out. A file may not have been readable whole, or a script may hand off to another program (`npx`, `node`, `python3`, `exec`), or a plugin may ship code it does not search, such as `node_modules`.
+- A hook whose files were all read, with no field and no hand-off, such as a logger, is left out.
+
+Hooks registered in a project's settings or in managed settings are not listed.
 
 To avoid the race, give each kind of output one owner:
 

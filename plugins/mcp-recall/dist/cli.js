@@ -14248,20 +14248,26 @@ function coveredByMatcher(matcher) {
   const covers = [];
   if (matcherCovers(matcher, "Bash"))
     covers.push("Bash");
-  const regexNamingMcp = typeof matcher === "string" && /[^A-Za-z0-9_\-\s,|]/.test(matcher) && matcher.includes("mcp__");
-  if (matcherCovers(matcher, "mcp__any_server__any_tool") || regexNamingMcp)
+  const text = typeof matcher === "string" ? matcher : "";
+  const regexNamingMcp = /[^A-Za-z0-9_\-\s,|]/.test(text) && text.includes("mcp__");
+  const namesMcpTool = /^[A-Za-z0-9_\-\s,|]*$/.test(text) && text.split(/[|,]/).some((n) => /^mcp__.+__.+/.test(n.trim()));
+  if (matcherCovers(matcher, "mcp__any_server__any_tool") || regexNamingMcp || namesMcpTool)
     covers.push("MCP");
   return covers;
 }
-async function containsReplaceField(file) {
+async function scanFile(file) {
   try {
     const st = await stat(file);
     if (!st.isFile() || st.size > MAX_SCAN_BYTES)
-      return null;
+      return "unread";
     const bytes2 = await readFile3(file);
-    return REPLACE_FIELDS.some((f) => bytes2.includes(f));
+    if (REPLACE_FIELDS.some((f) => bytes2.includes(f)))
+      return "field";
+    if (bytes2.includes(0))
+      return "clean";
+    return HANDS_OFF.test(bytes2.toString("utf8")) ? "hands-off" : "clean";
   } catch {
-    return null;
+    return "unread";
   }
 }
 function commandFiles(command, pluginRoot) {
@@ -14270,24 +14276,45 @@ function commandFiles(command, pluginRoot) {
 }
 async function canReplaceOutput(command, pluginRoot) {
   const files = commandFiles(command, pluginRoot);
-  const scan = pluginRoot ? [...files, ...await pluginFiles(pluginRoot)] : files;
-  let read = false;
-  for (const file of scan) {
-    const found = await containsReplaceField(file);
-    if (found)
+  const plugin = pluginRoot ? await pluginFiles(pluginRoot) : { files: [], complete: true };
+  let sure = files.length > 0 && plugin.complete;
+  for (const file of [...files, ...plugin.files]) {
+    const scan = await scanFile(file);
+    if (scan === "field")
       return "yes";
-    if (found === false)
-      read = true;
+    if (scan !== "clean")
+      sure = false;
   }
-  return read && files.length > 0 ? "no" : "unknown";
+  return sure ? "no" : "unknown";
 }
 async function pluginFiles(root) {
-  try {
-    const entries = await readdir(root, { recursive: true, withFileTypes: true });
-    return entries.filter((e) => e.isFile() && /\.(m?js|cjs|ts|py|sh|json)$/.test(e.name)).slice(0, 5000).map((e) => path4.join(e.parentPath, e.name));
-  } catch {
-    return [];
-  }
+  const files = [];
+  let complete = true;
+  const walk = async (dir) => {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      complete = false;
+      return;
+    }
+    for (const e of entries) {
+      if (e.isSymbolicLink() || e.name === "node_modules")
+        complete = false;
+      else if (e.isDirectory()) {
+        if (e.name !== ".git")
+          await walk(path4.join(dir, e.name));
+      } else if (e.isFile() && PLUGIN_SCRIPT.test(e.name)) {
+        if (files.length >= MAX_PLUGIN_FILES) {
+          complete = false;
+          return;
+        }
+        files.push(path4.join(dir, e.name));
+      }
+    }
+  };
+  await walk(root);
+  return { files, complete };
 }
 function otherPostToolUseHooks(entries, source, skip) {
   if (!Array.isArray(entries))
@@ -14297,7 +14324,10 @@ function otherPostToolUseHooks(entries, source, skip) {
     const covers = coveredByMatcher(matcher);
     if (covers.length === 0 || !Array.isArray(hooks))
       return [];
-    return hooks.map((h) => h?.command).filter((c) => typeof c === "string" && !skip(c)).map((command) => ({ source, command, covers }));
+    return hooks.map((h) => {
+      const { command, url } = h ?? {};
+      return command ?? url;
+    }).filter((c) => typeof c === "string" && !skip(c)).map((command) => ({ source, command, covers }));
   });
 }
 async function readJson(file) {
@@ -14356,11 +14386,13 @@ function formatOtherHooks(hooks) {
     "\u2192 Where two replace the same output, Claude gets whichever summary finishes last; see docs/install.md#running-alongside-other-tools"
   ];
 }
-var REPLACE_FIELDS, MAX_SCAN_BYTES;
+var REPLACE_FIELDS, MAX_SCAN_BYTES, HANDS_OFF, PLUGIN_SCRIPT, MAX_PLUGIN_FILES = 5000;
 var init_cotenants = __esm(() => {
   init_install();
   REPLACE_FIELDS = [Buffer.from("updatedToolOutput"), Buffer.from("updatedMCPToolOutput")];
   MAX_SCAN_BYTES = 64 * 1024 * 1024;
+  HANDS_OFF = /\b(npx|bunx|pnpx|uvx|pipx|exec|execFile|execSync|spawn|spawnSync|child_process|subprocess|os\.system|node|python3?|bun|deno|ruby|perl)\b/;
+  PLUGIN_SCRIPT = /\.(m?js|cjs|mts|cts|ts|py|sh|bash|rb|pl|json)$/;
 });
 
 // src/install/rtk-overlap.ts

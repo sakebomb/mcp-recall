@@ -36,8 +36,11 @@ export function matcherCovers(matcher: unknown, tool: string): boolean {
 export function coveredByMatcher(matcher: unknown): Array<"Bash" | "MCP"> {
   const covers: Array<"Bash" | "MCP"> = [];
   if (matcherCovers(matcher, "Bash")) covers.push("Bash");
-  const regexNamingMcp = typeof matcher === "string" && /[^A-Za-z0-9_\-\s,|]/.test(matcher) && matcher.includes("mcp__");
-  if (matcherCovers(matcher, "mcp__any_server__any_tool") || regexNamingMcp) covers.push("MCP");
+  const text = typeof matcher === "string" ? matcher : "";
+  const regexNamingMcp = /[^A-Za-z0-9_\-\s,|]/.test(text) && text.includes("mcp__");
+  // An exact list naming one MCP tool (`mcp__github__create_issue`) covers that tool's output.
+  const namesMcpTool = /^[A-Za-z0-9_\-\s,|]*$/.test(text) && text.split(/[|,]/).some((n) => /^mcp__.+__.+/.test(n.trim()));
+  if (matcherCovers(matcher, "mcp__any_server__any_tool") || regexNamingMcp || namesMcpTool) covers.push("MCP");
   return covers;
 }
 
@@ -52,25 +55,40 @@ export interface OtherHook {
 
 /**
  * Whether a hook can replace output: `yes` when its files contain a field name
- * Claude Code takes a replacement from, `no` when every file it runs was read
- * and none does, `unknown` when none could be read (an interpreter alone, a
- * package runner, a missing file). A hook must print the field to replace
- * output, so its program holds the name, unless it builds it at run time.
+ * Claude Code takes a replacement from; `no` only when every file it runs was
+ * read whole, none holds the field, and none hands off to a program that was
+ * not read; `unknown` otherwise. A hook must print the field to replace output,
+ * so its program holds the name, unless it builds it at run time. A false `no`
+ * hides a real conflict, so every doubt reads as `unknown`.
  */
 export type Replaces = "yes" | "no" | "unknown";
 
 const REPLACE_FIELDS = [Buffer.from("updatedToolOutput"), Buffer.from("updatedMCPToolOutput")];
-/** Larger files are not read: status must stay quick, and a hook this large is rare. */
+/**
+ * Larger files are not read, and leave the answer unknown. Files are read one
+ * at a time, and a compiled hook runs to tens of MB (malpack: 19 MB).
+ */
 const MAX_SCAN_BYTES = 64 * 1024 * 1024;
+/**
+ * Words of a script that runs another program, whose files were not read: a
+ * wrapper that ends in `exec npx some-hook` is that package's hook. A compiled
+ * program (one holding a NUL byte) is not searched for them: its own runtime
+ * names them whatever it does.
+ */
+const HANDS_OFF = /\b(npx|bunx|pnpx|uvx|pipx|exec|execFile|execSync|spawn|spawnSync|child_process|subprocess|os\.system|node|python3?|bun|deno|ruby|perl)\b/;
 
-async function containsReplaceField(file: string): Promise<boolean | null> {
+type Scan = "field" | "clean" | "hands-off" | "unread";
+
+async function scanFile(file: string): Promise<Scan> {
   try {
     const st = await stat(file);
-    if (!st.isFile() || st.size > MAX_SCAN_BYTES) return null;
+    if (!st.isFile() || st.size > MAX_SCAN_BYTES) return "unread";
     const bytes = await readFile(file);
-    return REPLACE_FIELDS.some((f) => bytes.includes(f));
+    if (REPLACE_FIELDS.some((f) => bytes.includes(f))) return "field";
+    if (bytes.includes(0)) return "clean";
+    return HANDS_OFF.test(bytes.toString("utf8")) ? "hands-off" : "clean";
   } catch {
-    return null;
+    return "unread";
   }
 }
 
@@ -91,27 +109,42 @@ export function commandFiles(command: string, pluginRoot?: string): string[] {
 /** {@link Replaces} for a hook; a plugin's hook is judged by every file in the plugin, since its scripts import one another. */
 export async function canReplaceOutput(command: string, pluginRoot?: string): Promise<Replaces> {
   const files = commandFiles(command, pluginRoot);
-  const scan = pluginRoot ? [...files, ...(await pluginFiles(pluginRoot))] : files;
-  let read = false;
-  for (const file of scan) {
-    const found = await containsReplaceField(file);
-    if (found) return "yes";
-    if (found === false) read = true;
+  const plugin = pluginRoot ? await pluginFiles(pluginRoot) : { files: [], complete: true };
+  // A command naming no file runs only what was not read (`npx some-hook`).
+  let sure = files.length > 0 && plugin.complete;
+  for (const file of [...files, ...plugin.files]) {
+    const scan = await scanFile(file);
+    if (scan === "field") return "yes";
+    if (scan !== "clean") sure = false;
   }
-  return read && files.length > 0 ? "no" : "unknown";
+  return sure ? "no" : "unknown";
 }
 
-/** Script files under a plugin's root, at most a few thousand. */
-async function pluginFiles(root: string): Promise<string[]> {
-  try {
-    const entries = await readdir(root, { recursive: true, withFileTypes: true });
-    return entries
-      .filter((e) => e.isFile() && /\.(m?js|cjs|ts|py|sh|json)$/.test(e.name))
-      .slice(0, 5000)
-      .map((e) => path.join(e.parentPath, e.name));
-  } catch {
-    return [];
-  }
+const PLUGIN_SCRIPT = /\.(m?js|cjs|mts|cts|ts|py|sh|bash|rb|pl|json)$/;
+export const MAX_PLUGIN_FILES = 5000;
+
+/**
+ * Script files under a plugin's root, and whether that is all of its code: not
+ * when it holds `node_modules` or a link (neither is walked), or more scripts
+ * than are read.
+ */
+async function pluginFiles(root: string): Promise<{ files: string[]; complete: boolean }> {
+  const files: string[] = [];
+  let complete = true;
+  const walk = async (dir: string): Promise<void> => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { complete = false; return; }
+    for (const e of entries) {
+      if (e.isSymbolicLink() || e.name === "node_modules") complete = false;
+      else if (e.isDirectory()) { if (e.name !== ".git") await walk(path.join(dir, e.name)); }
+      else if (e.isFile() && PLUGIN_SCRIPT.test(e.name)) {
+        if (files.length >= MAX_PLUGIN_FILES) { complete = false; return; }
+        files.push(path.join(dir, e.name));
+      }
+    }
+  };
+  await walk(root);
+  return { files, complete };
 }
 
 /** Command hooks among PostToolUse entries that cover Bash or MCP output, less those `skip` rejects. */
@@ -121,8 +154,9 @@ export function otherPostToolUseHooks(entries: unknown, source: string, skip: (c
     const { matcher, hooks } = (entry ?? {}) as { matcher?: unknown; hooks?: unknown };
     const covers = coveredByMatcher(matcher);
     if (covers.length === 0 || !Array.isArray(hooks)) return [];
+    // An http hook can return a replacement too; it is named by its URL.
     return hooks
-      .map((h) => (h as { command?: unknown } | null)?.command)
+      .map((h) => { const { command, url } = (h ?? {}) as { command?: unknown; url?: unknown }; return command ?? url; })
       .filter((c): c is string => typeof c === "string" && !skip(c))
       .map((command) => ({ source, command, covers }));
   });
