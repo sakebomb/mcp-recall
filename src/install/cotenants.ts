@@ -110,8 +110,10 @@ export function commandFiles(command: string, pluginRoot?: string): string[] {
 export async function canReplaceOutput(command: string, pluginRoot?: string): Promise<Replaces> {
   const files = commandFiles(command, pluginRoot);
   const plugin = pluginRoot ? await pluginFiles(pluginRoot) : { files: [], complete: true };
-  // A command naming no file runs only what was not read (`npx some-hook`).
-  let sure = files.length > 0 && plugin.complete;
+  // A command naming no file runs only what was not read (`npx some-hook`), and
+  // one that chains programs (`log.sh && ctx hook`) runs others besides its files.
+  const chains = /&&|\|\||[;|&`\n]|\$\(/.test(command);
+  let sure = files.length > 0 && plugin.complete && !chains;
   for (const file of [...files, ...plugin.files]) {
     const scan = await scanFile(file);
     if (scan === "field") return "yes";

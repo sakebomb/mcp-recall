@@ -234,7 +234,7 @@ Other tools can register a PostToolUse hook that also replaces Bash or MCP outpu
 
 - **replaces output**: a file holds the field.
 - **could not tell**: no file holds it, but status could not rule the hook out. A file may not have been readable whole, or a script may hand off to another program (`npx`, `node`, `python3`, `exec`), or a plugin may ship code it does not search, such as `node_modules`.
-- A hook whose files were all read, with no field and no hand-off, such as a logger, is left out.
+- A hook whose files were all read, with no field and no hand-off, such as a logger, is left out. That is a judgment from its files, not proof: a script that runs another program directly by name can still replace output. If you know a hook rewrites Bash or MCP output, treat it as listed.
 
 Hooks registered in a project's settings or in managed settings are not listed.
 

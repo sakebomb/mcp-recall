@@ -14277,7 +14277,8 @@ function commandFiles(command, pluginRoot) {
 async function canReplaceOutput(command, pluginRoot) {
   const files = commandFiles(command, pluginRoot);
   const plugin = pluginRoot ? await pluginFiles(pluginRoot) : { files: [], complete: true };
-  let sure = files.length > 0 && plugin.complete;
+  const chains = /&&|\|\||[;|&`\n]|\$\(/.test(command);
+  let sure = files.length > 0 && plugin.complete && !chains;
   for (const file of [...files, ...plugin.files]) {
     const scan = await scanFile(file);
     if (scan === "field")

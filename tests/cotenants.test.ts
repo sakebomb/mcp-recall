@@ -178,6 +178,11 @@ describe("canReplaceOutput", () => {
     const helper = join(dir, "calls-python.sh");
     writeFileSync(helper, `#!/bin/sh\nprintf '%s' "$1" | python3 -I helper.py\n`);
     expect(await canReplaceOutput(helper)).toBe("unknown");
+    // A clean file chained to a program on PATH: the program is the hook too.
+    const clean = script("chained.sh", false);
+    expect(await canReplaceOutput(clean)).toBe("no");
+    expect(await canReplaceOutput(`${clean} && ctx hook`)).toBe("unknown");
+    expect(await canReplaceOutput(`${clean} | ctx hook`)).toBe("unknown");
   });
 
   it("is no for a compiled program without the field, whatever its runtime names", async () => {
