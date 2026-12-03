@@ -80,7 +80,7 @@ Fixes merge to `main` any day; releases ship on a weekly train.
 
 Release-morning steps:
 
-1. Dry-run the binaries job: `gh workflow run publish.yml --ref main`. It builds and smoke-tests every target, keeps them as a 7-day workflow artifact, and publishes nothing. Its binaries report `<version>-dryrun.<sha>`, so they cannot pass for a release.
+1. Dry-run the binaries job: `gh workflow run publish.yml --ref main`. It builds every target, smoke-tests the linux-x64 binary, keeps them as a 7-day workflow artifact, and publishes nothing. Its binaries report `<version>-dryrun.<sha>`, so they cannot pass for a release, and `install.sh` refuses that version by design: `install.sh` and `update` are checked by `ci.yml` on each PR, and again by the release run itself.
 2. Open the release PR: bump `package.json` and both `plugin.json` files, date the `CHANGELOG.md` section, rebuild.
 3. After it merges, tag the merge commit with a signed tag, then create the GitHub release from that tag. Without a pushed tag, `gh release create` makes an unsigned one itself, so `--verify-tag` refuses to go on without yours:
 
