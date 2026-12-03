@@ -54,11 +54,11 @@ mcp-recall needs an agent that lets a hook rewrite a tool's result before the mo
 | [OpenCode](https://opencode.ai) | **Supported** | `mcp-recall install` adds a plugin ([details](docs/install.md#opencode)) |
 | xAI `grok` CLI | **Supported** in folders you trust in grok | Reads Claude Code's setup ([details](docs/install.md#grok)) |
 | GitHub Copilot CLI | **On request** | Its documented hooks should work, untested; ask in [#476](https://github.com/sakebomb/mcp-recall/issues/476) |
-| OpenAI Codex CLI | **Waiting on Codex** | A hook can't yet replace a result without an error ([openai/codex#38135](https://github.com/openai/codex/issues/38135)) |
+| OpenAI Codex CLI | **Waiting on Codex** | A hook can't yet replace a result without an error; followed in [#519](https://github.com/sakebomb/mcp-recall/issues/519) |
 | Gemini CLI, Qwen Code | **Not possible today** | A hook can replace a result only by reporting an error |
 | Cursor | **Not possible today** | Its hook doesn't say which MCP server a result came from |
 
-Using an agent that isn't listed? Say so in [#473](https://github.com/sakebomb/mcp-recall/issues/473).
+Using an agent that isn't listed? [Open an issue](https://github.com/sakebomb/mcp-recall/issues/new) naming it; the agents above were surveyed in [#473](https://github.com/sakebomb/mcp-recall/issues/473).
 
 ---
 

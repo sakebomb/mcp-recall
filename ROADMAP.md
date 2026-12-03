@@ -46,10 +46,10 @@ Three kinds of work are in scope, beyond the fixes listed under
   [#473](https://github.com/sakebomb/mcp-recall/issues/473) records which others
   do, and the README's [Where it runs](README.md#where-it-runs) table gives each
   agent's status. An agent whose documented hooks qualify but that no maintainer
-  can test, such as Copilot CLI, is built on request. An agent whose hooks do
-  not qualify yet, such as Codex CLI, does not hold this focus open: #473 closes
-  once every qualifying agent has an adapter or an on-request issue, and the
-  wait on Codex's upstream hooks is tracked in
+  can test, such as Copilot CLI, is built on request
+  ([#476](https://github.com/sakebomb/mcp-recall/issues/476)). An agent whose
+  hooks do not qualify yet does not hold this focus open: Codex CLI's wait on
+  its upstream hooks is followed in
   [#519](https://github.com/sakebomb/mcp-recall/issues/519).
 
 Beyond the fixes in [What always gets fixed](#what-always-gets-fixed), changes
