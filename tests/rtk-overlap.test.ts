@@ -66,8 +66,19 @@ describe("checkRtkOverlap", () => {
   it("says it cannot tell when rtk's hook fails or hangs", async () => {
     const failed: HookRunner = async () => ({ stdout: "", stderr: "boom", code: 2 });
     const hung: HookRunner = async () => "timeout";
-    expect((await checkRtkOverlap(hooks, "/tmp", failed)).kind).toBe("unknown");
-    expect((await checkRtkOverlap(hooks, "/tmp", hung)).kind).toBe("unknown");
+    expect(await checkRtkOverlap(hooks, "/tmp", failed))
+      .toEqual({ kind: "unknown", command: "rtk hook claude", reason: "rtk's hook exited with code 2" });
+    expect(await checkRtkOverlap(hooks, "/tmp", hung))
+      .toEqual({ kind: "unknown", command: "rtk hook claude", reason: "rtk's hook did not finish" });
+  });
+
+  it("reports none when the registered rtk is no longer installed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "recall-rtk-gone-"));
+    try {
+      expect(await checkRtkOverlap([entry("Bash", `'${join(dir, "rtk")}' hook claude`)], dir)).toEqual({ kind: "none" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("points rtk's stores at a throwaway directory it removes", async () => {

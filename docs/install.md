@@ -240,7 +240,7 @@ mcp-recall profiles update
 rtk's optional `rtk:posthook` pipeline, enabled in its `pipeline.toml`, registers a second PostToolUse hook, on `Bash|Read|Grep|Glob|WebFetch|WebSearch`. It never touches MCP results, and it leaves output of commands rtk ran alone. On any other Bash command, both hooks rewrite the same output:
 
 - Claude Code runs the two hooks in parallel, each on the original output, and Claude gets the replacement from **whichever finishes last**. The other is discarded.
-- mcp-recall's hook usually finishes last, but not always. When rtk's does, Claude sees rtk's cut without the `[recall:…]` header. mcp-recall has still stored the output, and its stats still count the call as summarized.
+- Which hook finishes last varies with the output and the machine. When rtk's does, Claude sees rtk's cut without the `[recall:…]` header. mcp-recall has still stored the output, and its stats still count the call as summarized.
 
 To leave Bash output to mcp-recall, turn off the pipeline's rule for commands rtk did not run. rtk's other rules (reads, search, web) stay on:
 
@@ -253,7 +253,7 @@ extends = ["rtk:posthook"]
 enabled = false
 ```
 
-`mcp-recall status` checks this: it runs rtk's registered hook on its self-test output, with rtk's stores pointed at a throwaway directory, and warns when rtk rewrites it.
+`mcp-recall status` checks this: it runs the rtk hook registered in your user `settings.json` on its self-test output, with rtk's stores pointed at a throwaway directory, and warns when rtk rewrites it. An rtk hook registered in a project's settings is not checked.
 
 ---
 

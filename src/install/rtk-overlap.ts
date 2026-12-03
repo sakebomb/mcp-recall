@@ -60,6 +60,8 @@ export async function checkRtkOverlap(
     const env = { RTK_DB_PATH: join(dir, "rtk.db"), RTK_RECALL_DB: join(dir, "recall.db") };
     const result = await run(command, selfTestPayload(cwd, syntheticGitLog()), cwd, env);
     if (result === "timeout") return { kind: "unknown", command, reason: "rtk's hook did not finish" };
+    // sh's "command not found": rtk is gone, so its hook rewrites nothing in Claude Code either.
+    if (result.code === 127) return { kind: "none" };
     if (result.code !== 0) return { kind: "unknown", command, reason: `rtk's hook exited with code ${result.code}` };
     return deliveredText(result.stdout) === null ? { kind: "none" } : { kind: "overlap", command };
   } catch (e) {

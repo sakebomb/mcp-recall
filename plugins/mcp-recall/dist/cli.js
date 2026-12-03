@@ -14263,6 +14263,8 @@ async function checkRtkOverlap(postToolUse, cwd = process.cwd(), run = runHookCo
     const result = await run(command, selfTestPayload(cwd, syntheticGitLog()), cwd, env);
     if (result === "timeout")
       return { kind: "unknown", command, reason: "rtk's hook did not finish" };
+    if (result.code === 127)
+      return { kind: "none" };
     if (result.code !== 0)
       return { kind: "unknown", command, reason: `rtk's hook exited with code ${result.code}` };
     return deliveredText(result.stdout) === null ? { kind: "none" } : { kind: "overlap", command };
