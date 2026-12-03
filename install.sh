@@ -29,7 +29,7 @@ REPO=sakebomb/mcp-recall
 DOCS="https://github.com/$REPO/blob/main/docs/install.md#option-d--standalone-binary-no-bun"
 SIGNER="https://github.com/$REPO/.github/workflows/publish.yml"
 # minisign public key that signs each release's SHA256SUMS; src/update/index.ts holds the same.
-RELEASE_PUBLIC_KEY=RELEASE_PUBLIC_KEY_NOT_SET
+RELEASE_PUBLIC_KEY=RWRQOnOUquwiIjDz8w71UAq9z8GnmxQx8/F0xF4xVn5714znksHwBSR4
 
 say() { printf 'mcp-recall: %s\n' "$*"; }
 die() { printf 'mcp-recall: error: %s\n' "$*" >&2; exit 1; }
