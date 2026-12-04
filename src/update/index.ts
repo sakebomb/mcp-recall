@@ -38,7 +38,7 @@ const TAG = /^v\d+\.\d+\.\d+$/;
  * release that carries both keys first, since `update` goes straight to the
  * latest release: see CONTRIBUTING.md (Release signing key).
  */
-export const RELEASE_PUBLIC_KEY = "RWRQOnOUquwiIjDz8w71UAq9z8GnmxQx8/F0xF4xVn5714znksHwBSR4";
+export const RELEASE_PUBLIC_KEY = "RWTTNdeiu3YH+Fay5AkclYKY+RKP1Oi7v4t6DGHpQkYpkwXTCVBHFJwJ";
 
 /** The trusted comment the release signature carries for `tag`. */
 export const signedComment = (tag: string) => `mcp-recall ${tag} SHA256SUMS`;

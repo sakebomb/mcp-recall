@@ -15693,7 +15693,7 @@ async function updateCommand(current) {
 Other Claude Code configs that registered this binary run the new version already. ` + "To refresh one's registration too: CLAUDE_CONFIG_DIR=<dir> mcp-recall install");
   }
 }
-var REPO = "sakebomb/mcp-recall", DEFAULT_RELEASES, SIGNER_WORKFLOW, INSTALL_DOCS, TAG, RELEASE_PUBLIC_KEY = "RWRQOnOUquwiIjDz8w71UAq9z8GnmxQx8/F0xF4xVn5714znksHwBSR4", signedComment = (tag) => `mcp-recall ${tag} SHA256SUMS`, UpdateError, LOOKUP_TIMEOUT_MS = 30000, DOWNLOAD_TIMEOUT_MS, runQuiet = (cmd) => {
+var REPO = "sakebomb/mcp-recall", DEFAULT_RELEASES, SIGNER_WORKFLOW, INSTALL_DOCS, TAG, RELEASE_PUBLIC_KEY = "RWTTNdeiu3YH+Fay5AkclYKY+RKP1Oi7v4t6DGHpQkYpkwXTCVBHFJwJ", signedComment = (tag) => `mcp-recall ${tag} SHA256SUMS`, UpdateError, LOOKUP_TIMEOUT_MS = 30000, DOWNLOAD_TIMEOUT_MS, runQuiet = (cmd) => {
   const p = Bun.spawnSync(cmd, { stdout: "ignore", stderr: "pipe" });
   return { exitCode: p.exitCode ?? 1, stderr: p.stderr.toString() };
 };
