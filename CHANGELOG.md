@@ -6,6 +6,8 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
 
 ## [Unreleased]
 
+## [1.24.0] — 2026-12-09
+
 ### Added
 
 - **`mcp-recall status` warns when rtk's PostToolUse hook also rewrites Bash
@@ -22,7 +24,6 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
   built into the binary, so replacing the release files is no longer enough to
   get a different binary past it, with or without `gh`. `install.sh` checks it
   too when `minisign` is installed. A signature for another release is refused.
-
 - **`mcp-recall status` lists other PostToolUse hooks on the same output**
   ([#521](https://github.com/sakebomb/mcp-recall/issues/521)). Any hook whose
   matcher covers Bash or MCP tools, from user `settings.json` or an enabled
@@ -1387,7 +1388,8 @@ Ten `recall__*` tools available in every Claude session:
 
 ---
 
-[Unreleased]: https://github.com/sakebomb/mcp-recall/compare/v1.23.0...HEAD
+[Unreleased]: https://github.com/sakebomb/mcp-recall/compare/v1.24.0...HEAD
+[1.24.0]: https://github.com/sakebomb/mcp-recall/compare/v1.23.0...v1.24.0
 [1.23.0]: https://github.com/sakebomb/mcp-recall/compare/v1.22.0...v1.23.0
 [1.22.0]: https://github.com/sakebomb/mcp-recall/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/sakebomb/mcp-recall/compare/v1.20.0...v1.21.0
