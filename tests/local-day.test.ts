@@ -14,6 +14,7 @@ import { join } from "node:path";
 const DB = join(import.meta.dir, "..", "src", "db", "index.ts");
 const TOOLS = join(import.meta.dir, "..", "src", "tools.ts");
 const HOOK = join(import.meta.dir, "..", "src", "hooks", "session-start.ts");
+const POST_HOOK = join(import.meta.dir, "..", "src", "hooks", "post-tool-use.ts");
 const NY = "America/New_York";
 /** 21:30 on 5 March 2026 in New York, already 6 March in UTC. */
 const NY_EVENING = Date.UTC(2026, 2, 6, 2, 30);
@@ -28,6 +29,7 @@ function runIn(tz: string, now: number, body: string): unknown {
     import * as db from ${JSON.stringify(DB)};
     import * as tools from ${JSON.stringify(TOOLS)};
     import * as hook from ${JSON.stringify(HOOK)};
+    import * as post from ${JSON.stringify(POST_HOOK)};
     const Real = Date;
     globalThis.Date = class extends Real {
       constructor(...a) { if (a.length) super(...a); else super(${now}); }
@@ -99,5 +101,31 @@ describe("local today (#506)", () => {
     `) as string[];
 
     expect(days).toEqual(["2026-03-05"]);
+  });
+
+  it("a note is filed under the local date, and listed with it", () => {
+    const [sessionId, listed] = runIn(NY, NY_EVENING, `
+      tools.toolNote(store, "k", { text: "remember this" });
+      return [store.prepare("SELECT session_id FROM stored_outputs").get().session_id,
+              tools.toolListStored(store, "k", {})];
+    `) as [string, string];
+
+    expect(sessionId).toBe("2026-03-05");
+    expect(listed).toContain("2026-03-05");
+    expect(listed).not.toContain("2026-03-06");
+  });
+
+  it("a cached replay is dated by the local day it was stored", () => {
+    const header = runIn(NY, NY_EVENING, `
+      const issues = Array.from({ length: 5 }, (_, i) => ({ number: i + 1, title: "Issue " + i + " with a descriptive title",
+        state: "open", body: "x".repeat(400), labels: [{ name: "bug" }], user: { login: "someone" } }));
+      const input = JSON.stringify({ session_id: "s1", cwd: ${JSON.stringify(dir)}, hook_event_name: "PostToolUse",
+        tool_name: "mcp__github__list_issues", tool_input: { owner: "o", repo: "r" },
+        tool_response: { content: [{ type: "text", text: JSON.stringify(issues) }] }, tool_use_id: "t1" });
+      post.handlePostToolUse(input);
+      return String(post.handlePostToolUse(input).updatedMCPToolOutput ?? "").split("\\n")[0];
+    `) as string;
+
+    expect(header).toContain("· cached · 2026-03-05");
   });
 });
