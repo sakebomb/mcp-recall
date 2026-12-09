@@ -22104,6 +22104,15 @@ function storeOutput(db, input) {
     handler
   };
 }
+function localDay(now = new Date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+function localDayBounds(day) {
+  const [y, m, d] = day.split("-").map(Number);
+  const at = (offset) => Math.floor(new Date(y, m - 1, d + offset).getTime() / 1000);
+  return [at(0), at(1)];
+}
 var FOLDING_SUFFIX = ".folding";
 var STALE_FOLD_MS = 60000;
 function callLogPath(dbFile) {
@@ -22591,9 +22600,8 @@ function getSessionSummary(db, project_key, opts = {}) {
     filterParams = [opts.session_id];
     label = opts.session_id;
   } else {
-    const date4 = opts.date ?? new Date().toISOString().slice(0, 10);
-    const startOfDay = Math.floor(new Date(`${date4}T00:00:00Z`).getTime() / 1000);
-    const endOfDay = startOfDay + 86400;
+    const date4 = opts.date ?? localDay();
+    const [startOfDay, endOfDay] = localDayBounds(date4);
     filter = "created_at >= ? AND created_at < ?";
     filterParams = [startOfDay, endOfDay];
     label = date4;
@@ -22630,7 +22638,7 @@ function getContext(db, project_key, opts = {}) {
   const days = opts.days ?? 7;
   const limit = opts.limit ?? 5;
   const cutoff = Math.floor(Date.now() / 1000) - days * 86400;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const pinned = sampleBySession(db, "WHERE project_key = ? AND pinned = 1", [project_key]);
   const notes = db.prepare(`
     SELECT * FROM stored_outputs
@@ -22663,8 +22671,7 @@ function getContext(db, project_key, opts = {}) {
   }
   const hot = [];
   if (lastDate) {
-    const startOfDay = Math.floor(new Date(`${lastDate}T00:00:00Z`).getTime() / 1000);
-    const endOfDay = startOfDay + 86400;
+    const [startOfDay, endOfDay] = localDayBounds(lastDate);
     const excludeSet = new Set([...pinned.items, ...notes, ...recent].map((i) => i.id));
     const rows = db.prepare(`
       SELECT * FROM stored_outputs
@@ -23842,7 +23849,7 @@ var SNIPPET_MAX = 150;
 var LIST_TOOL_COL_WIDTH = 40;
 var LIST_ID_COL_WIDTH = 16;
 function formatDate(unixSecs) {
-  return new Date(unixSecs * 1000).toISOString().slice(0, 10);
+  return localDay(new Date(unixSecs * 1000));
 }
 function resolveScopeKey(currentKey, override) {
   if (override === undefined)
@@ -23970,7 +23977,7 @@ ${args.text}`);
   const ellipsis = args.text.length > NOTE_EXCERPT_LEN ? "\u2026" : "";
   const summary = `${title}: ${excerpt}${ellipsis}`;
   const originalSize = Buffer.byteLength(args.text, "utf8");
-  const sessionId = new Date().toISOString().slice(0, 10);
+  const sessionId = localDay();
   const stored = storeOutput(db, {
     project_key: projectKey,
     session_id: sessionId,
@@ -24081,7 +24088,7 @@ function formatSampleOverflow(overflow) {
 function toolContext(db, projectKey, args) {
   const data = getContext(db, projectKey, args);
   const now = Date.now();
-  const today = new Date(now).toISOString().slice(0, 10);
+  const today = localDay(new Date(now));
   const isEmpty = data.pinned.items.length === 0 && data.notes.length === 0 && data.recent.length === 0 && data.hot.length === 0 && data.last_session === null;
   if (isEmpty) {
     return CONTEXT_EMPTY_RESPONSE;

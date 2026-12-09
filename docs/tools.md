@@ -201,7 +201,7 @@ Digest of a single session's activity.
 recall__session_summary(session_id?, date?)
 ```
 
-- Defaults to today (UTC). Pass `date` (YYYY-MM-DD) for a specific day, or `session_id` for a specific Claude session.
+- Defaults to today, by your local date, the same day `mcp-recall statusline` counts. Pass `date` (YYYY-MM-DD) for a specific local day, or `session_id` for a specific Claude session.
 - Session IDs appear in `recall__context` output and in the `recall__list_stored` table — look for the `session` column.
 - Shows: items stored, compression savings, tool breakdown, most-accessed items, pinned items, notes.
 - Pinned items and notes are each capped at 10, with the same per-session sharing and overflow line as `recall__context` (`Pinned: 3 of 4,522`). A `session_id` summary gives its one session all 10 slots.

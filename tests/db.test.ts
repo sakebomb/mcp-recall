@@ -26,6 +26,8 @@ import {
   recordSession,
   getSessionDays,
   getContext,
+  localDay,
+  localDayBounds,
   chunkText,
   CHUNK_SIZE,
   CHUNK_OVERLAP,
@@ -1345,8 +1347,8 @@ describe("db", () => {
     }
 
     function oldDate(daysAgo: number): { date: string; start: number } {
-      const date = new Date(Date.now() - daysAgo * 86400 * 1000).toISOString().slice(0, 10);
-      const start = Math.floor(new Date(`${date}T00:00:00Z`).getTime() / 1000);
+      const date = localDay(new Date(Date.now() - daysAgo * 86400 * 1000));
+      const [start] = localDayBounds(date);
       return { date, start };
     }
 
@@ -1482,7 +1484,7 @@ describe("db", () => {
     // every fixture row inside the summarised date.
     const DAY = "2026-06-05";
     const ageInDay = () =>
-      Math.floor(Date.now() / 1000) - (Math.floor(new Date(`${DAY}T00:00:00Z`).getTime() / 1000) + 3600);
+      Math.floor(Date.now() / 1000) - (Math.floor(new Date(`${DAY}T00:00:00`).getTime() / 1000) + 3600);
 
     it("session summary bounds a day's pinned and notes so a bulk session cannot fill them", () => {
       pinMany("mine", 1, ageInDay());

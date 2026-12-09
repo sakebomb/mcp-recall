@@ -158,6 +158,17 @@ export function localDay(now: Date = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+/**
+ * Unix seconds of the local midnight that starts `day` (YYYY-MM-DD) and of the
+ * next one: the {@link localDay} a stored row falls in. A day that gains or
+ * loses an hour to daylight saving is 25 or 23 hours long.
+ */
+export function localDayBounds(day: string): [number, number] {
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  const at = (offset: number) => Math.floor(new Date(y, m - 1, d + offset).getTime() / 1000);
+  return [at(0), at(1)];
+}
+
 /** A fold claims the log by renaming it to `<log>.<unique>.folding` first. */
 const FOLDING_SUFFIX = ".folding";
 /** A claimed log this old belongs to a fold that died before deleting it. */

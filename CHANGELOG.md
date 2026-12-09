@@ -6,6 +6,17 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
 
 ## [Unreleased]
 
+### Fixed
+
+- **"Today" is your local date everywhere**
+  ([#506](https://github.com/sakebomb/mcp-recall/issues/506)). The session-start
+  hook, `recall__session_summary`, `recall__context`, note dates and the item
+  dates in tool output now turn over at your midnight, as the call counts and
+  status line already did. Before, they used UTC, so between UTC midnight and
+  yours (the evening across the Americas) they could name a different day. A
+  `recall__session_summary` date now covers that local day, including one that
+  daylight saving shortens or lengthens.
+
 ## [1.24.0] — 2026-12-09
 
 ### Added

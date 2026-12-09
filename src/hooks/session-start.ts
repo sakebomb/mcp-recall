@@ -1,6 +1,6 @@
 import { loadConfig } from "../config";
 import { getProjectKey } from "../project-key";
-import { getDb, defaultDbPath, recordSession, pruneExpired, foldCallLog } from "../db/index";
+import { getDb, defaultDbPath, recordSession, pruneExpired, foldCallLog, localDay } from "../db/index";
 import { recordProjectPath } from "./project-path";
 import { toolContext, CONTEXT_EMPTY_RESPONSE } from "../tools";
 import { storeFootprint, gcReminderText } from "../gc/index";
@@ -38,8 +38,7 @@ export function handleSessionStart(raw: string): void {
   // deleted-project inference.
   recordProjectPath(db, input.cwd);
 
-  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
-  recordSession(db, today);
+  recordSession(db, localDay());
   // The session is writing the store anyway: fold the calls logged since (#495).
   foldCallLog(db);
   pruneExpired(db, projectKey, config.store.expire_after_session_days);

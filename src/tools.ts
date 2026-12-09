@@ -33,6 +33,7 @@ import {
   getSessionSummary,
   getContext,
   storeOutput,
+  localDay,
   type StoredOutput,
   type ForgetOptions,
   type SessionSample,
@@ -57,8 +58,9 @@ const LIST_ID_COL_WIDTH   = 16;  // id column in recall__list_stored header
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** The local date of a stored row, the day recall__session_summary files it under. */
 function formatDate(unixSecs: number): string {
-  return new Date(unixSecs * 1000).toISOString().slice(0, 10);
+  return localDay(new Date(unixSecs * 1000));
 }
 
 /**
@@ -304,7 +306,7 @@ export function toolNote(
   const ellipsis = args.text.length > NOTE_EXCERPT_LEN ? "…" : "";
   const summary = `${title}: ${excerpt}${ellipsis}`;
   const originalSize = Buffer.byteLength(args.text, "utf8");
-  const sessionId = new Date().toISOString().slice(0, 10);
+  const sessionId = localDay();
 
   const stored = storeOutput(db, {
     project_key: projectKey,
@@ -518,7 +520,7 @@ export function toolContext(
 ): string {
   const data = getContext(db, projectKey, args);
   const now = Date.now();
-  const today = new Date(now).toISOString().slice(0, 10);
+  const today = localDay(new Date(now));
 
   const isEmpty =
     data.pinned.items.length === 0 &&

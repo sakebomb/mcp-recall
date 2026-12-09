@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { getDb, closeDb, storeOutput, pinOutput, recordAccess, recordSession, recordCall, type StoreInput } from "../src/db/index";
+import { getDb, closeDb, storeOutput, pinOutput, recordAccess, recordSession, recordCall, localDay, localDayBounds, type StoreInput } from "../src/db/index";
 import {
   toolRetrieve,
   toolSearch,
@@ -1045,7 +1045,7 @@ describe("MCP tool handlers", () => {
   // -------------------------------------------------------------------------
 
   describe("toolSessionSummary", () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay();
 
     it("returns no-data message when nothing stored for the date", () => {
       const result = toolSessionSummary(db, PROJECT_KEY, { date: "2000-01-01" });
@@ -1101,7 +1101,7 @@ describe("MCP tool handlers", () => {
            original_size, summary_size, created_at, pinned)
         VALUES (?, ?, ?, 'recall__note', 'bulk note', 'body', 1024, 64, ?, 1)
       `);
-      const dayStart = Math.floor(new Date("2026-06-05T00:00:00Z").getTime() / 1000);
+      const dayStart = Math.floor(new Date("2026-06-05T00:00:00").getTime() / 1000);
       db.transaction(() => {
         for (let i = 0; i < 2000; i++) insert.run(`recall_bulk_${i}`, PROJECT_KEY, "bulk-sync", dayStart + i);
       })();
@@ -1197,8 +1197,8 @@ describe("MCP tool handlers", () => {
     });
 
     it("shows last session headline", () => {
-      const yesterday = new Date(Date.now() - 86400 * 1000).toISOString().slice(0, 10);
-      const startOfYesterday = Math.floor(new Date(`${yesterday}T00:00:00Z`).getTime() / 1000);
+      const yesterday = localDay(new Date(Date.now() - 86400 * 1000));
+      const [startOfYesterday] = localDayBounds(yesterday);
       db.prepare(
         `INSERT INTO stored_outputs (id,project_key,session_id,tool_name,summary,full_content,original_size,summary_size,created_at)
          VALUES ('recall_ctx_prev1',?,?,?,?,?,4096,64,?)`
@@ -1220,8 +1220,8 @@ describe("MCP tool handlers", () => {
     });
 
     it("shows hot items from a past session", () => {
-      const old = new Date(Date.now() - 14 * 86400 * 1000).toISOString().slice(0, 10);
-      const startOfOld = Math.floor(new Date(`${old}T00:00:00Z`).getTime() / 1000);
+      const old = localDay(new Date(Date.now() - 14 * 86400 * 1000));
+      const [startOfOld] = localDayBounds(old);
       db.prepare(
         `INSERT INTO stored_outputs
            (id,project_key,session_id,tool_name,summary,full_content,original_size,summary_size,created_at,access_count)
@@ -1237,7 +1237,7 @@ describe("MCP tool handlers", () => {
     it("hot section absent when accessed items fall within the recent window", () => {
       const stored = storeOutput(db, makeInput());
       recordAccess(db, stored.id); // last_accessed = now, within 7-day recent window
-      const yesterday = new Date(Date.now() - 86400 * 1000).toISOString().slice(0, 10);
+      const yesterday = localDay(new Date(Date.now() - 86400 * 1000));
       recordSession(db, yesterday);
       // stored was created today, not yesterday — so hot query (yesterday's date range) won't match it
       // and recent will show it because last_accessed is fresh
