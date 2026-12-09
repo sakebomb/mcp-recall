@@ -19,7 +19,7 @@ import type {
   CallOutcome,
 } from "./types";
 import { CALL_OUTCOMES } from "./types";
-import { getSessionDays, EFFECTIVE_SIZE_EXPR, readCallLog } from "./queries";
+import { getSessionDays, EFFECTIVE_SIZE_EXPR, readCallLog, localDay, localDayBounds } from "./queries";
 
 /**
  * Whether the store has the call_counts table (#495). A store no session has
@@ -337,7 +337,7 @@ export function getSuggestions(
 
 /**
  * Returns a digest of stored activity for a session or calendar day.
- * Filters by `opts.session_id` (exact) or `opts.date` (YYYY-MM-DD UTC, defaults to today).
+ * Filters by `opts.session_id` (exact) or `opts.date` (a local YYYY-MM-DD, defaults to today).
  */
 export function getSessionSummary(
   db: Database,
@@ -353,9 +353,8 @@ export function getSessionSummary(
     filterParams = [opts.session_id];
     label = opts.session_id;
   } else {
-    const date = opts.date ?? new Date().toISOString().slice(0, 10);
-    const startOfDay = Math.floor(new Date(`${date}T00:00:00Z`).getTime() / 1000);
-    const endOfDay = startOfDay + 86400;
+    const date = opts.date ?? localDay();
+    const [startOfDay, endOfDay] = localDayBounds(date);
     filter = "created_at >= ? AND created_at < ?";
     filterParams = [startOfDay, endOfDay];
     label = date;
@@ -418,7 +417,7 @@ export function getContext(
   const days = opts.days ?? 7;
   const limit = opts.limit ?? 5;
   const cutoff = Math.floor(Date.now() / 1000) - days * 86400;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
 
   // 1. Pinned items, bounded and session-fair (#269)
   const pinned = sampleBySession(db, "WHERE project_key = ? AND pinned = 1", [project_key]);
@@ -463,8 +462,7 @@ export function getContext(
   //    window when lastDate is older than `days` days.
   const hot: StoredOutput[] = [];
   if (lastDate) {
-    const startOfDay = Math.floor(new Date(`${lastDate}T00:00:00Z`).getTime() / 1000);
-    const endOfDay = startOfDay + 86400;
+    const [startOfDay, endOfDay] = localDayBounds(lastDate);
     // Filter duplicates in JS to avoid unbounded NOT IN bind-param expansion.
     // Pinned and note items are already excluded by SQL predicates; only
     // recent items can overlap, but we build the full set for safety.

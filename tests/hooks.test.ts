@@ -5,7 +5,7 @@ import { join } from "path";
 import { handleSessionStart } from "../src/hooks/session-start";
 import { handlePostToolUse, savesEnough } from "../src/hooks/post-tool-use";
 import { fitLines, SPILL_PREVIEW_BYTES } from "../src/hooks/spill-preview";
-import { getDb, closeDb, listOutputs, getSessionDays, retrieveOutput, storeOutput, pinOutput, getMeta, setMeta, hashContent } from "../src/db/index";
+import { getDb, closeDb, listOutputs, getSessionDays, retrieveOutput, storeOutput, pinOutput, getMeta, setMeta, hashContent, localDay } from "../src/db/index";
 import { resetConfig } from "../src/config";
 import { getProjectKey, getProjectPath } from "../src/project-key";
 
@@ -69,7 +69,7 @@ describe("handleSessionStart", () => {
     handleSessionStart(makeSessionStartInput());
     const db = getDb(":memory:");
     const days = getSessionDays(db);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay();
     expect(days).toContain(today);
   });
 
@@ -118,7 +118,7 @@ describe("handleSessionStart", () => {
     handleSessionStart(makeSessionStartInput());
     const db = getDb(":memory:");
     const days = getSessionDays(db);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay();
     expect(days.filter((d) => d === today).length).toBe(1);
   });
 

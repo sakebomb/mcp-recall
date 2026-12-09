@@ -11,7 +11,7 @@ import { asMcpContentBlocks, hasNonTextContentBlocks, joinTextBlocks } from "../
 import { genericHandler } from "../handlers/generic";
 import { extractHints } from "../hints";
 import {
-  getDb, defaultDbPath, storeOutput, checkOutputDedup, hashContent, evictIfNeeded, recordCall, foldCallLog,
+  getDb, defaultDbPath, storeOutput, checkOutputDedup, hashContent, evictIfNeeded, recordCall, foldCallLog, localDay,
   type CallOutcome,
 } from "../db/index";
 import { shouldRetainFullBody } from "../retention";
@@ -262,7 +262,7 @@ export function handlePostToolUse(raw: string): HookOutput {
   const output_hash = hashContent(fullContent);
 
   const cachedResponse = (cached: { id: string; created_at: number; summary: string }): HookOutput => {
-    const cachedDate = new Date(cached.created_at * 1000).toISOString().slice(0, 10);
+    const cachedDate = localDay(new Date(cached.created_at * 1000));
     const header = `[recall:${cached.id} · cached · ${cachedDate}]`;
     // A row stored before #499 holds the summary uncut.
     const text = `${header}\n${fitPreview(header, cached.summary)}`;

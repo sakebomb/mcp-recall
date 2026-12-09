@@ -7407,6 +7407,11 @@ function localDay(now = new Date) {
   const pad = (n) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
+function localDayBounds(day) {
+  const [y, m, d] = day.split("-").map(Number);
+  const at = (offset) => Math.floor(new Date(y, m - 1, d + offset).getTime() / 1000);
+  return [at(0), at(1)];
+}
 function callLogPath(dbFile) {
   return dbFile === "" || dbFile === ":memory:" ? null : `${dbFile}.calls`;
 }
@@ -7734,9 +7739,8 @@ function getSessionSummary(db, project_key, opts = {}) {
     filterParams = [opts.session_id];
     label = opts.session_id;
   } else {
-    const date2 = opts.date ?? new Date().toISOString().slice(0, 10);
-    const startOfDay = Math.floor(new Date(`${date2}T00:00:00Z`).getTime() / 1000);
-    const endOfDay = startOfDay + 86400;
+    const date2 = opts.date ?? localDay();
+    const [startOfDay, endOfDay] = localDayBounds(date2);
     filter = "created_at >= ? AND created_at < ?";
     filterParams = [startOfDay, endOfDay];
     label = date2;
@@ -7773,7 +7777,7 @@ function getContext(db, project_key, opts = {}) {
   const days = opts.days ?? 7;
   const limit = opts.limit ?? 5;
   const cutoff = Math.floor(Date.now() / 1000) - days * 86400;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const pinned = sampleBySession(db, "WHERE project_key = ? AND pinned = 1", [project_key]);
   const notes = db.prepare(`
     SELECT * FROM stored_outputs
@@ -7806,8 +7810,7 @@ function getContext(db, project_key, opts = {}) {
   }
   const hot = [];
   if (lastDate) {
-    const startOfDay = Math.floor(new Date(`${lastDate}T00:00:00Z`).getTime() / 1000);
-    const endOfDay = startOfDay + 86400;
+    const [startOfDay, endOfDay] = localDayBounds(lastDate);
     const excludeSet = new Set([...pinned.items, ...notes, ...recent].map((i) => i.id));
     const rows = db.prepare(`
       SELECT * FROM stored_outputs
@@ -16215,7 +16218,7 @@ var CONTEXT_EMPTY_RESPONSE = "[recall: no context available yet \u2014 use recal
 var CONTEXT_EXCERPT_LEN = 100;
 var LIST_TOOL_COL_WIDTH = 40;
 function formatDate(unixSecs) {
-  return new Date(unixSecs * 1000).toISOString().slice(0, 10);
+  return localDay(new Date(unixSecs * 1000));
 }
 function reductionPct(original, summary) {
   if (original === 0)
@@ -16240,7 +16243,7 @@ function formatSampleOverflow(overflow) {
 function toolContext(db, projectKey, args) {
   const data = getContext(db, projectKey, args);
   const now = Date.now();
-  const today = new Date(now).toISOString().slice(0, 10);
+  const today = localDay(new Date(now));
   const isEmpty = data.pinned.items.length === 0 && data.notes.length === 0 && data.recent.length === 0 && data.hot.length === 0 && data.last_session === null;
   if (isEmpty) {
     return CONTEXT_EMPTY_RESPONSE;
@@ -16321,8 +16324,7 @@ function handleSessionStart(raw) {
   const projectKey = getProjectKey(input.cwd);
   const db = getDb(defaultDbPath(projectKey));
   recordProjectPath(db, input.cwd);
-  const today = new Date().toISOString().slice(0, 10);
-  recordSession(db, today);
+  recordSession(db, localDay());
   foldCallLog(db);
   pruneExpired(db, projectKey, config2.store.expire_after_session_days);
   const parts = [];
@@ -16795,7 +16797,7 @@ function handlePostToolUse(raw) {
   const input_hash = tool_input !== undefined ? createHash3("sha256").update(tool_name + JSON.stringify(tool_input)).digest("hex") : null;
   const output_hash = hashContent(fullContent);
   const cachedResponse = (cached4) => {
-    const cachedDate = new Date(cached4.created_at * 1000).toISOString().slice(0, 10);
+    const cachedDate = localDay(new Date(cached4.created_at * 1000));
     const header = `[recall:${cached4.id} \xB7 cached \xB7 ${cachedDate}]`;
     const text = `${header}
 ${fitPreview(header, cached4.summary)}`;

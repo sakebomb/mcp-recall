@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { initSchema, storeOutput, recordCall, forgetOutputs, type StoreInput, type CallRecord } from "../src/db/index";
+import { initSchema, storeOutput, recordCall, forgetOutputs, localDay, type StoreInput, type CallRecord } from "../src/db/index";
 import { readStatsStore, mergeStats, formatStats, MAX_TOOL_ROWS, type StatsReport } from "../src/stats/index";
 
 function input(overrides: Partial<StoreInput> = {}): StoreInput {
@@ -54,7 +54,7 @@ describe("call counts (#495 part 2)", () => {
       ["Bash", "cat", { summarized: 0, cached: 0, too_small: 0, content_read: 1 }],
     ]);
     expect(r.calls[0].original_bytes - r.calls[0].delivered_bytes).toBe(8100);
-    expect(r.callsSince).toBe(new Date().toISOString().slice(0, 10));
+    expect(r.callsSince).toBe(localDay());
   });
 
   it("reports a project whose every call passed through, which has no stored rows", () => {
