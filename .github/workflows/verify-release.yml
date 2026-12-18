@@ -14,6 +14,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/verify-release.yml
+      - .github/allowed_signers
   workflow_dispatch:
     inputs:
       tag:
@@ -35,7 +36,8 @@ jobs:
       attested: ${{ steps.tag.outputs.attested }}
     steps:
       # For .github/allowed_signers only, read from the ref this workflow runs on
-      # (main for a dispatch), never from the tag being checked.
+      # (main for a dispatch, the PR's merge ref for a PR test), never from the
+      # tag being checked.
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -78,9 +80,10 @@ jobs:
             # (v1.23.0 and v1.24.0 were signed by it). The signer must be the
             # maintainer key in .github/allowed_signers.
             git fetch -q --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
-            if git -c gpg.ssh.allowedSignersFile=.github/allowed_signers tag -v "$TAG" >/dev/null 2>&1; then
+            if WHY="$(git -c gpg.ssh.allowedSignersFile=.github/allowed_signers tag -v "$TAG" 2>&1 >/dev/null)"; then
               echo "tag $TAG is signed by the maintainer key"
             elif [ "$(printf '%s\n' "${TAG#v}" 1.25.0 | sort -V | head -1)" = 1.25.0 ]; then
+              printf '%s\n' "$WHY"
               echo "::error::release tag $TAG is not signed by a key in .github/allowed_signers"
               exit 1
             else
