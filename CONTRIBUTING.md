@@ -88,12 +88,14 @@ Release-morning steps:
    git fetch origin
    sha="$(gh pr view <release-pr> --json mergeCommit --jq .mergeCommit.oid)"   # not main's tip: another PR may have merged since
    git tag -s v<version> "$sha" -m "v<version>"   # signed with your commit-signing key
-   git tag -v v<version>                          # check it before pushing
+   git -c gpg.ssh.allowedSignersFile=.github/allowed_signers tag -v v<version>   # must pass before pushing
    git push origin v<version>
    gh release create v<version> --verify-tag --title v<version> --notes-file notes.md
    ```
 
    `notes.md` is the release's dated `CHANGELOG.md` section, copied into a file.
+
+   Tag from your own terminal, not from a Claude session or a `!` command: a session signs with its agent key, which GitHub also shows as Verified. `.github/allowed_signers` holds only the maintainer key, so the check above and `verify-release.yml` refuse any other signer from v1.25.0 on.
 
    `git config tag.gpgsign true` makes every `git tag -a` sign as well. The release runs `publish.yml`, which checks the tag matches `package.json` and stages the package on npm. Its `sign` job then waits for your approval of the `release-signing` environment, and signs `SHA256SUMS` with the release key ([Release signing key](#release-signing-key)). Only then does it attest the binaries and `install.sh` and attach them with `SHA256SUMS` and its signature.
 4. Approve the staged version with 2FA: `npm stage list mcp-recall`, then `npm stage approve <stage-id>`, or approve it on npmjs.com. Nothing reaches npm until then. CI cannot approve, and the trusted publisher is stage-only, so CI cannot publish directly either.
