@@ -34,6 +34,11 @@ jobs:
       base: ${{ steps.tag.outputs.base }}
       attested: ${{ steps.tag.outputs.attested }}
     steps:
+      # For .github/allowed_signers only, read from the ref this workflow runs on
+      # (main for a dispatch), never from the tag being checked.
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       # The input arrives via env, not `${{ }}` inside run:, so a crafted value
       # is data to bash rather than script text.
       - id: tag
@@ -69,6 +74,18 @@ jobs:
           fi
           if [ "$SIGNED" = true ]; then
             echo "tag $TAG is signed"
+            # GitHub verifies any key on the account, the agent signing key included
+            # (v1.23.0 and v1.24.0 were signed by it). The signer must be the
+            # maintainer key in .github/allowed_signers.
+            git fetch -q --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+            if git -c gpg.ssh.allowedSignersFile=.github/allowed_signers tag -v "$TAG" >/dev/null 2>&1; then
+              echo "tag $TAG is signed by the maintainer key"
+            elif [ "$(printf '%s\n' "${TAG#v}" 1.25.0 | sort -V | head -1)" = 1.25.0 ]; then
+              echo "::error::release tag $TAG is not signed by a key in .github/allowed_signers"
+              exit 1
+            else
+              echo "::notice::$TAG predates the signer check (1.25.0); signed by another account key"
+            fi
           elif [ "$(printf '%s\n' "${TAG#v}" 1.23.0 | sort -V | head -1)" = 1.23.0 ]; then
             echo "::error::release tag $TAG is not a signed tag GitHub verifies"
             exit 1
