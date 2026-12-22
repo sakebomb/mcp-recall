@@ -82,12 +82,12 @@ jobs:
             git fetch -q --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
             if WHY="$(git -c gpg.ssh.allowedSignersFile=.github/allowed_signers tag -v "$TAG" 2>&1 >/dev/null)"; then
               echo "tag $TAG is signed by the maintainer key"
-            elif [ "$(printf '%s\n' "${TAG#v}" 1.25.0 | sort -V | head -1)" = 1.25.0 ]; then
+            elif [ "$(printf '%s\n' "${TAG#v}" 1.24.1 | sort -V | head -1)" = 1.24.1 ]; then
               printf '%s\n' "$WHY"
               echo "::error::release tag $TAG is not signed by a key in .github/allowed_signers"
               exit 1
             else
-              echo "::notice::$TAG predates the signer check (1.25.0); signed by another account key"
+              echo "::notice::$TAG predates the signer check (1.24.1); signed by another account key"
             fi
           elif [ "$(printf '%s\n' "${TAG#v}" 1.23.0 | sort -V | head -1)" = 1.23.0 ]; then
             echo "::error::release tag $TAG is not a signed tag GitHub verifies"
