@@ -783,6 +783,42 @@ describe("looksLikeCsv", () => {
   it("returns false for JSON (handled earlier in dispatcher)", () => {
     expect(looksLikeCsv('{"key": "value"}\n{"a": "b"}\n{"c": "d"}')).toBe(false);
   });
+
+  const PROSE = [
+    "Before you start, read this guide, unless you already did: it lists the rules.",
+    "# Pages",
+    "",
+    "A page is one HTML document, served from a private link.",
+    "## Rules",
+    "- Begin with a doctype.",
+    "- Keep every script, style and image inside the page.",
+    "- Never link to a local file.",
+  ].join("\n");
+
+  it("returns false for prose whose first line has commas", () => {
+    expect(looksLikeCsv(PROSE)).toBe(false);
+  });
+
+  it("routes prose whose first line has commas to the generic handler", () => {
+    expect(getHandler("mcp__unknown__guide", PROSE)).toBe(genericHandler);
+  });
+
+  it("counts a quoted field with commas as one column", () => {
+    expect(looksLikeCsv('name,address,city\nAlice,"1 Main St, Apt 4",Paris\nBob,"2 Oak Ave, Unit 9",Rome')).toBe(true);
+    expect(looksLikeCsv('"one, two, three"\n"four, five, six"\n"seven, eight, nine"')).toBe(false);
+  });
+
+  it("accepts CSV with a trailing note line", () => {
+    const rows = Array.from({ length: 9 }, (_, i) => `${i},x,y`);
+    expect(looksLikeCsv(["a,b,c", ...rows, "(9 rows)"].join("\n"))).toBe(true);
+  });
+
+  it("returns false when fewer than 80% of rows match the header", () => {
+    const text = (matching: number) =>
+      ["a,b,c", ...Array.from({ length: 10 }, (_, i) => (i < matching ? "1,2,3" : "no columns"))].join("\n");
+    expect(looksLikeCsv(text(8))).toBe(true);
+    expect(looksLikeCsv(text(7))).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------

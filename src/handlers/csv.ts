@@ -7,6 +7,10 @@ import type { CompressionResult, Handler } from "./types";
 import { extractText } from "./types";
 
 const MAX_PREVIEW_ROWS = 5;
+/** Rows `looksLikeCsv` checks, so detection stays cheap on a large output. */
+const DETECT_SAMPLE_ROWS = 50;
+/** Share of those rows that must have the header's column count; the rest may be notes. */
+const DETECT_MIN_MATCH = 0.8;
 
 /**
  * Splits a single CSV row, handling double-quoted fields with embedded commas.
@@ -73,12 +77,17 @@ export const csvHandler: Handler = (
 };
 
 /**
- * Returns true if the text looks like a CSV file:
- * at least 3 non-empty lines, first line has 2+ commas.
+ * Returns true if the text looks like a CSV file: at least 3 non-empty lines,
+ * 3+ columns in the first, and the same column count in most of the rows after
+ * it. Commas in the first line alone also describe prose, which this handler
+ * would cut to its first few lines (#532).
  */
 export function looksLikeCsv(text: string): boolean {
   const lines = text.split("\n").filter((l) => l.trim().length > 0);
   if (lines.length < 3) return false;
-  const firstLineCommas = (lines[0]!.match(/,/g) ?? []).length;
-  return firstLineCommas >= 2;
+  const columns = splitCsvRow(lines[0]!).length;
+  if (columns < 3) return false;
+  const sample = lines.slice(1, 1 + DETECT_SAMPLE_ROWS);
+  const matching = sample.filter((l) => splitCsvRow(l).length === columns).length;
+  return matching / sample.length >= DETECT_MIN_MATCH;
 }
