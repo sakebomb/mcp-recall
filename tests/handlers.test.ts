@@ -877,6 +877,10 @@ describe("looksLikeCsv", () => {
     expect(looksLikeCsv('"one, two, three"\n"four, five, six"\n"seven, eight, nine"')).toBe(false);
   });
 
+  it("returns false for lines that all have a single comma", () => {
+    expect(looksLikeCsv("Hello, world\nGoodbye, moon\nWelcome, sun\nFarewell, stars")).toBe(false);
+  });
+
   it("accepts CSV with a trailing note line", () => {
     const rows = Array.from({ length: 9 }, (_, i) => `${i},x,y`);
     expect(looksLikeCsv(["a,b,c", ...rows, "(9 rows)"].join("\n"))).toBe(true);
