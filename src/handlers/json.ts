@@ -46,7 +46,7 @@ function sharedFields(items: Json[]): { [key: string]: Json } | null {
   const shared: { [key: string]: Json } = {};
   for (const [k, v] of Object.entries(first)) {
     const json = JSON.stringify(v);
-    if (rest.every((item) => k in item && JSON.stringify(item[k]) === json)) shared[k] = v;
+    if (rest.every((item) => Object.hasOwn(item, k) &&JSON.stringify(item[k]) === json)) shared[k] = v;
   }
   return Object.keys(shared).length > 0 ? shared : null;
 }
@@ -56,7 +56,7 @@ function fitArray(items: Json[], budget: number): Json[] {
   // Budgeted like any value, and to a quarter of the array's, so a large shared field leaves room for the items.
   const out: Json[] = shared ? [fit({ [`…each of ${items.length} items has`]: shared }, budget / 4)] : [];
   const parts = shared
-    ? items.map((item) => Object.fromEntries(Object.entries(item as object).filter(([k]) => !(k in shared))) as Json)
+    ? items.map((item) => Object.fromEntries(Object.entries(item as object).filter(([k]) => !Object.hasOwn(shared, k))) as Json)
     : items;
   // Brackets, plus room for the "…N more" note.
   let remaining = budget - size(out) - 16;

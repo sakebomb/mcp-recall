@@ -477,6 +477,36 @@ describe("jsonHandler", () => {
     expect([first, second]).toEqual([["n0", 0], ["n1", 1]]);
   });
 
+  it("keeps items as objects when rows would not show more of them", () => {
+    // Too long for the budget only because of `note`, so every item fits either way.
+    const items = Array.from({ length: 5 }, (_, i) => ({ id: i, name: `n${i}` }));
+    const shown = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify({ items, note: "x".repeat(50_000) })).summary);
+    expect(shown.items).toEqual(items);
+    // Five long strings: the array itself is over budget, and cut objects still show all five.
+    const long = Array.from({ length: 5 }, (_, i) => ({ id: i, text: `${i} `.repeat(1000) }));
+    const cut = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(long)).summary);
+    expect(cut.map((e: { id: number }) => e.id)).toEqual([0, 1, 2, 3, 4]);
+    // One long field every item shares: both forms show all five, so objects win the tie.
+    const tied = items.map((item) => ({ ...item, schema: "y".repeat(5000) }));
+    const [shared, ...rest] = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(tied)).summary);
+    expect(Object.keys(shared)).toEqual(["…each of 5 items has"]);
+    expect(rest).toEqual(items);
+  });
+
+  it("keeps items as objects when they have equally many but different fields", () => {
+    const rows = Array.from({ length: 300 }, (_, i) => (i % 2 ? { a: i, c: "c" } : { a: i, b: "b" }));
+    const shown = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(rows)).summary);
+    expect(shown.slice(0, 2)).toEqual([{ a: 0, b: "b" }, { a: 1, c: "c" }]);
+  });
+
+  it("keeps fields named like built-in object properties", () => {
+    const rows = Array.from({ length: 300 }, (_, i) => ({ constructor: `c${i}`, id: i, kind: "a" }));
+    const [shared, columns, first] = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(rows)).summary);
+    expect(shared).toEqual({ "…each of 300 items has": { kind: "a" } });
+    expect(columns).toEqual({ "…columns": ["constructor", "id"] });
+    expect(first).toEqual(["c0", 0]);
+  });
+
   it("keeps items with nested values as objects", () => {
     const rows = Array.from({ length: 300 }, (_, i) => ({ id: i, tags: [`t${i}`] }));
     const shown = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(rows)).summary);

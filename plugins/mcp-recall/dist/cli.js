@@ -8593,7 +8593,7 @@ function sharedFields(items) {
   const shared = {};
   for (const [k, v] of Object.entries(first)) {
     const json = JSON.stringify(v);
-    if (rest.every((item) => (k in item) && JSON.stringify(item[k]) === json))
+    if (rest.every((item) => Object.hasOwn(item, k) && JSON.stringify(item[k]) === json))
       shared[k] = v;
   }
   return Object.keys(shared).length > 0 ? shared : null;
@@ -8601,7 +8601,7 @@ function sharedFields(items) {
 function fitArray(items, budget) {
   const shared = sharedFields(items);
   const out = shared ? [fit({ [`\u2026each of ${items.length} items has`]: shared }, budget / 4)] : [];
-  const parts = shared ? items.map((item) => Object.fromEntries(Object.entries(item).filter(([k]) => !(k in shared)))) : items;
+  const parts = shared ? items.map((item) => Object.fromEntries(Object.entries(item).filter(([k]) => !Object.hasOwn(shared, k)))) : items;
   let remaining = budget - size(out) - 16;
   const table = fitTable(parts, remaining);
   const shown = [];
