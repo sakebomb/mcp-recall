@@ -8603,21 +8603,47 @@ function fitArray(items, budget) {
   const out = shared ? [fit({ [`\u2026each of ${items.length} items has`]: shared }, budget / 4)] : [];
   const parts = shared ? items.map((item) => Object.fromEntries(Object.entries(item).filter(([k]) => !(k in shared)))) : items;
   let remaining = budget - size(out) - 16;
-  let shown = 0;
-  for (;shown < parts.length && remaining >= MIN_PART; shown++) {
-    const itemBudget = share(remaining, parts.length - shown) - 1;
-    if (size(parts[shown]) > itemBudget && itemBudget < SHARE_FLOOR)
+  const table = fitTable(parts, remaining);
+  const shown = [];
+  while (shown.length < parts.length && remaining >= MIN_PART) {
+    const part = parts[shown.length];
+    const itemBudget = share(remaining, parts.length - shown.length) - 1;
+    if (size(part) > itemBudget && itemBudget < SHARE_FLOOR)
       break;
-    const fitted = fit(parts[shown], itemBudget);
+    const fitted = fit(part, itemBudget);
     const used = size(fitted) + 1;
     if (used > remaining)
       break;
-    out.push(fitted);
+    shown.push(fitted);
     remaining -= used;
   }
-  if (shown < parts.length)
-    out.push(`\u2026${parts.length - shown} more`);
+  const asTable = table !== null && table.rows.length > shown.length;
+  const count = asTable ? table.rows.length : shown.length;
+  if (asTable)
+    out.push({ "\u2026columns": table.columns }, ...table.rows);
+  else
+    out.push(...shown);
+  if (count < parts.length)
+    out.push(`\u2026${parts.length - count} more`);
   return out;
+}
+function fitTable(items, budget) {
+  if (items.length < 2 || !items.every(isObject2))
+    return null;
+  const columns = Object.keys(items[0]);
+  const regular = items.every((item) => Object.keys(item).length === columns.length && columns.every((c) => Object.hasOwn(item, c) && (item[c] === null || typeof item[c] !== "object")));
+  if (columns.length === 0 || !regular)
+    return null;
+  let remaining = budget - size({ "\u2026columns": columns }) - 1;
+  const rows = [];
+  for (const item of items) {
+    const row = columns.map((c) => item[c]);
+    remaining -= size(row) + 1;
+    if (remaining < 0)
+      break;
+    rows.push(row);
+  }
+  return { columns, rows };
 }
 function allocate(needs, budget) {
   const out = new Array(needs.length);

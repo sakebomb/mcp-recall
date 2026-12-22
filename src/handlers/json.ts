@@ -4,7 +4,9 @@
  * (#403): wrapper levels cost only their keys, a string is cut rather than
  * dropped and says how much it lost, an array shows as many items as fit and
  * counts the rest, and fields every item of an array shares are stated once.
- * Numbers, booleans and null are always kept. The summary is compact JSON.
+ * Items with the same simple fields become rows under one list of field names
+ * when that shows more of them (#527). Numbers, booleans and null are always
+ * kept. The summary is compact JSON.
  */
 import type { CompressionResult, Handler } from "./types";
 import { extractText } from "./types";
@@ -58,19 +60,49 @@ function fitArray(items: Json[], budget: number): Json[] {
     : items;
   // Brackets, plus room for the "…N more" note.
   let remaining = budget - size(out) - 16;
-  let shown = 0;
-  for (; shown < parts.length && remaining >= MIN_PART; shown++) {
-    const itemBudget = share(remaining, parts.length - shown) - 1;
+  const table = fitTable(parts, remaining);
+  const shown: Json[] = [];
+  while (shown.length < parts.length && remaining >= MIN_PART) {
+    const part = parts[shown.length];
+    const itemBudget = share(remaining, parts.length - shown.length) - 1;
     // Near the end of the budget an item that does not fit whole would be a stub; count it instead.
-    if (size(parts[shown]) > itemBudget && itemBudget < SHARE_FLOOR) break;
-    const fitted = fit(parts[shown], itemBudget);
+    if (size(part) > itemBudget && itemBudget < SHARE_FLOOR) break;
+    const fitted = fit(part, itemBudget);
     const used = size(fitted) + 1;
     if (used > remaining) break;
-    out.push(fitted);
+    shown.push(fitted);
     remaining -= used;
   }
-  if (shown < parts.length) out.push(`…${parts.length - shown} more`);
+  // Rows are harder to read than objects, so only when they show more items.
+  const asTable = table !== null && table.rows.length > shown.length;
+  const count = asTable ? table.rows.length : shown.length;
+  if (asTable) out.push({ "…columns": table.columns }, ...table.rows);
+  else out.push(...shown);
+  if (count < parts.length) out.push(`…${parts.length - count} more`);
   return out;
+}
+
+/**
+ * The items as rows of values under one list of field names, as many whole rows
+ * as fit (#527). Null unless every item has the same fields, all simple values:
+ * a cut or nested value would leave the reader matching positions by guesswork.
+ */
+function fitTable(items: Json[], budget: number): { columns: string[]; rows: Json[][] } | null {
+  if (items.length < 2 || !items.every(isObject)) return null;
+  const columns = Object.keys(items[0]);
+  const regular = (items as { [key: string]: Json }[]).every((item) =>
+    Object.keys(item).length === columns.length &&
+    columns.every((c) => Object.hasOwn(item, c) && (item[c] === null || typeof item[c] !== "object")));
+  if (columns.length === 0 || !regular) return null;
+  let remaining = budget - size({ "…columns": columns }) - 1;
+  const rows: Json[][] = [];
+  for (const item of items as { [key: string]: Json }[]) {
+    const row = columns.map((c) => item[c]);
+    remaining -= size(row) + 1;
+    if (remaining < 0) break;
+    rows.push(row);
+  }
+  return { columns, rows };
 }
 
 /**

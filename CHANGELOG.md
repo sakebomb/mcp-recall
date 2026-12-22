@@ -14,6 +14,11 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
   guide or a written answer was cut to its first few lines. Most rows must now
   have the first line's column count. Other text gets the general summary,
   which keeps the start, the end and any error lines.
+- **JSON lists show more of their items**
+  ([#527](https://github.com/sakebomb/mcp-recall/issues/527)). When every item
+  has the same simple fields, the summary can state the field names once and
+  give each item as a row of values, so more items fit in the same size. It
+  does so only when that shows more items than before.
 
 ## [1.24.1] — 2026-12-23
 
