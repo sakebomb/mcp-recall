@@ -6,6 +6,8 @@ All notable changes to mcp-recall are documented here. Format based on [Keep a C
 
 ## [Unreleased]
 
+## [1.24.1] — 2026-12-23
+
 ### Fixed
 
 - **"Today" is your local date everywhere**
@@ -1399,7 +1401,8 @@ Ten `recall__*` tools available in every Claude session:
 
 ---
 
-[Unreleased]: https://github.com/sakebomb/mcp-recall/compare/v1.24.0...HEAD
+[Unreleased]: https://github.com/sakebomb/mcp-recall/compare/v1.24.1...HEAD
+[1.24.1]: https://github.com/sakebomb/mcp-recall/compare/v1.24.0...v1.24.1
 [1.24.0]: https://github.com/sakebomb/mcp-recall/compare/v1.23.0...v1.24.0
 [1.23.0]: https://github.com/sakebomb/mcp-recall/compare/v1.22.0...v1.23.0
 [1.22.0]: https://github.com/sakebomb/mcp-recall/compare/v1.21.0...v1.22.0
