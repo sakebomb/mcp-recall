@@ -26,8 +26,8 @@ Repeated identical tool calls return a cached header instead of re-compressing:
 | Database | tool name contains `postgres`, `mysql`, `sqlite`, or `database` | Row/column count header, column names, first 10 rows as col=value pairs. Handles node-postgres `{rows, fields}`, bare array, and `{results}` wrapper shapes. |
 | Sentry | tool name contains `sentry` | Exception type + message, level, environment, release, event ID. Last 8 stack frames (innermost/most relevant). Drops breadcrumbs, SDK info, request headers. |
 | Filesystem | `mcp__filesystem__*` or tool name contains `read_file` / `get_file` | Line count header + first 50 lines + truncation notice. |
-| CSV | tool name contains `csv`, or content-based detection | Column headers + first 5 data rows as key=value pairs + row/col count. Handles quoted fields. |
-| Generic JSON | Any unmatched tool with JSON output | 3-level depth limit, arrays capped at 3 items with overflow count. |
+| CSV | tool name contains `csv`, or text whose rows mostly share the first line's column count (3 or more) | Column headers + first 5 data rows as key=value pairs + row/col count. Handles quoted fields. |
+| Generic JSON | Any unmatched tool with JSON output | Compact JSON within a 4,096-character budget, at any depth. Long strings are cut and say how much they lost; arrays show as many items as fit and count the rest. Fields that every item shares are stated once. Items with the same simple fields become rows under one `…columns` list when that shows more of them. |
 | Generic text | Everything else | Structure-aware: small output kept whole; long multi-line (logs/traces) → head + tail lines with error/warn lines surfaced from the elided middle; long single-block → head + tail window. Repeated lines collapse first (see below). Deterministic, no LLM. |
 
 The generic JSON handler is intentionally conservative — it keeps structure and marks what was dropped. Correctness matters more than compression ratio.

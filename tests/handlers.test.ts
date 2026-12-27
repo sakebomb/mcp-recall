@@ -436,8 +436,11 @@ describe("jsonHandler", () => {
     expect(summary.length).toBeGreaterThan(JSON_BUDGET * 0.9);
   });
 
+  // Items whose fields differ cannot share one list of columns, so they stay objects.
+  const irregular = (i: number) => (i % 2 ? { ...repo(i), gated: true } : repo(i));
+
   it("shows as many array items as fit and counts the rest", () => {
-    const entries = Array.from({ length: 300 }, (_, i) => repo(i));
+    const entries = Array.from({ length: 300 }, (_, i) => irregular(i));
     const shown: unknown[] = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify({ entries })).summary).entries;
     const more = shown.at(-1) as string;
     const items = shown.filter((e) => typeof e === "object" && e !== null && "path" in e);
@@ -445,8 +448,73 @@ describe("jsonHandler", () => {
     expect(more).toBe(`…${300 - items.length} more`);
   });
 
-  it("states once the fields every item shares, so more items fit", () => {
+  it("states field names once, as columns, when every item has the same simple fields", () => {
+    const rows = Array.from({ length: 65 }, (_, i) => ({ cores: i % 8, mem_bytes: 1e8 + i, name: `guest-${i}`, status: i % 3 ? "running" : "stopped", vmid: String(100 + i) }));
+    const { summary } = jsonHandler("mcp__some__tool", JSON.stringify(rows));
+    const [columns, ...shown] = JSON.parse(summary);
+    expect(columns).toEqual({ "…columns": ["cores", "mem_bytes", "name", "status", "vmid"] });
+    expect(shown).toEqual(rows.map((r) => Object.values(r)));
+    expect(summary.length).toBeLessThanOrEqual(JSON_BUDGET);
+  });
+
+  it("shows whole rows only, and counts the ones that do not fit", () => {
     const entries = Array.from({ length: 300 }, (_, i) => repo(i));
+    const { summary } = jsonHandler("mcp__some__tool", JSON.stringify({ entries }));
+    const [shared, columns, ...rest] = JSON.parse(summary).entries;
+    const more = rest.pop();
+    expect(shared).toEqual({ "…each of 300 items has": { type: "repo", repo_type: "dataset", private: false } });
+    expect(columns).toEqual({ "…columns": ["path", "likes", "updated_at"] });
+    expect(rest).toEqual(entries.slice(0, rest.length).map((e) => [e.path, e.likes, e.updated_at]));
+    expect(rest.length).toBeGreaterThan(60);
+    expect(more).toBe(`…${300 - rest.length} more`);
+    expect(summary.length).toBeLessThanOrEqual(JSON_BUDGET);
+  });
+
+  it("puts each value under its own column when items order their fields differently", () => {
+    const rows = Array.from({ length: 300 }, (_, i) => (i % 2 ? { id: i, name: `n${i}` } : { name: `n${i}`, id: i }));
+    const [columns, first, second] = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(rows)).summary);
+    expect(columns).toEqual({ "…columns": ["name", "id"] });
+    expect([first, second]).toEqual([["n0", 0], ["n1", 1]]);
+  });
+
+  it("keeps items as objects when rows would not show more of them", () => {
+    // Too long for the budget only because of `note`, so every item fits either way.
+    const items = Array.from({ length: 5 }, (_, i) => ({ id: i, name: `n${i}` }));
+    const shown = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify({ items, note: "x".repeat(50_000) })).summary);
+    expect(shown.items).toEqual(items);
+    // Five long strings: the array itself is over budget, and cut objects still show all five.
+    const long = Array.from({ length: 5 }, (_, i) => ({ id: i, text: `${i} `.repeat(1000) }));
+    const cut = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(long)).summary);
+    expect(cut.map((e: { id: number }) => e.id)).toEqual([0, 1, 2, 3, 4]);
+    // One long field every item shares: both forms show all five, so objects win the tie.
+    const tied = items.map((item) => ({ ...item, schema: "y".repeat(5000) }));
+    const [shared, ...rest] = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(tied)).summary);
+    expect(Object.keys(shared)).toEqual(["…each of 5 items has"]);
+    expect(rest).toEqual(items);
+  });
+
+  it("keeps items as objects when they have equally many but different fields", () => {
+    const rows = Array.from({ length: 300 }, (_, i) => (i % 2 ? { a: i, c: "c" } : { a: i, b: "b" }));
+    const shown = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(rows)).summary);
+    expect(shown.slice(0, 2)).toEqual([{ a: 0, b: "b" }, { a: 1, c: "c" }]);
+  });
+
+  it("keeps fields named like built-in object properties", () => {
+    const rows = Array.from({ length: 300 }, (_, i) => ({ constructor: `c${i}`, id: i, kind: "a" }));
+    const [shared, columns, first] = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(rows)).summary);
+    expect(shared).toEqual({ "…each of 300 items has": { kind: "a" } });
+    expect(columns).toEqual({ "…columns": ["constructor", "id"] });
+    expect(first).toEqual(["c0", 0]);
+  });
+
+  it("keeps items with nested values as objects", () => {
+    const rows = Array.from({ length: 300 }, (_, i) => ({ id: i, tags: [`t${i}`] }));
+    const shown = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(rows)).summary);
+    expect(shown[0]).toEqual({ id: 0, tags: ["t0"] });
+  });
+
+  it("states once the fields every item shares, so more items fit", () => {
+    const entries = Array.from({ length: 300 }, (_, i) => irregular(i));
     const shown = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify({ entries })).summary).entries;
     expect(shown[0]).toEqual({ "…each of 300 items has": { type: "repo", repo_type: "dataset", private: false } });
     expect(shown[1]).toEqual({ path: "owner0/dataset-number-0", likes: 0, updated_at: "2026-10-01" });
@@ -459,7 +527,8 @@ describe("jsonHandler", () => {
     expect(summary.length).toBeLessThanOrEqual(JSON_BUDGET);
     const shown = JSON.parse(summary).rows;
     expect(shown[0]["…each of 300 items has"].schema).toMatch(/^column definition .*…\[\+\d+ chars\]$/);
-    expect(shown[1]).toEqual({ id: 0 });
+    expect(shown[1]).toEqual({ "…columns": ["id"] });
+    expect(shown[2]).toEqual([0]);
   });
 
   it("shows the first fields of an object too wide for the budget, and counts the rest", () => {
