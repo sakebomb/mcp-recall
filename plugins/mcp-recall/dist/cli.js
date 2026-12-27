@@ -8590,13 +8590,11 @@ function sharedFields(items) {
   if (items.length < 2 || !items.every(isObject2))
     return null;
   const [first, ...rest] = items;
-  const shared = {};
-  for (const [k, v] of Object.entries(first)) {
+  const shared = Object.entries(first).filter(([k, v]) => {
     const json = JSON.stringify(v);
-    if (rest.every((item) => Object.hasOwn(item, k) && JSON.stringify(item[k]) === json))
-      shared[k] = v;
-  }
-  return Object.keys(shared).length > 0 ? shared : null;
+    return rest.every((item) => Object.hasOwn(item, k) && JSON.stringify(item[k]) === json);
+  });
+  return shared.length > 0 ? Object.fromEntries(shared) : null;
 }
 function fitArray(items, budget) {
   const shared = sharedFields(items);
@@ -8666,7 +8664,7 @@ function fitObject(obj, budget) {
   return Object.fromEntries(entries.map(([k, v], i) => [k, fit(v, budgets[i] - keyCosts[i])]));
 }
 function fitFieldsInOrder(entries, budget) {
-  const out = {};
+  const out = [];
   let remaining = budget;
   let shown = 0;
   for (;shown < entries.length && remaining >= MIN_PART; shown++) {
@@ -8679,12 +8677,12 @@ function fitFieldsInOrder(entries, budget) {
     const used = keyCost + size(fitted);
     if (used > remaining)
       break;
-    out[k] = fitted;
+    out.push([k, fitted]);
     remaining -= used;
   }
   if (shown < entries.length)
-    out["\u2026more fields"] = entries.length - shown;
-  return out;
+    out.push(["\u2026more fields", entries.length - shown]);
+  return Object.fromEntries(out);
 }
 function fit(value, budget) {
   if (size(value) <= budget)

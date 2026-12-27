@@ -507,6 +507,24 @@ describe("jsonHandler", () => {
     expect(first).toEqual(["c0", 0]);
   });
 
+  it("keeps a field named __proto__ in a wide object and in shared fields", () => {
+    const fields = Array.from({ length: 600 }, (_, i) => `"field_${i}":"${"v".repeat(20)}"`).join(",");
+    const wide = JSON.parse(jsonHandler("mcp__some__tool", `{"__proto__":"kept",${fields}}`).summary);
+    expect(Object.entries(wide)[0]).toEqual(["__proto__", "kept"]);
+    expect(Object.keys(wide).length - 1 + wide["…more fields"]).toBe(601);
+    const rows = Array.from({ length: 300 }, (_, i) => `{"__proto__":"same","id":${i},"name":"item number ${i}"}`);
+    const [shared] = JSON.parse(jsonHandler("mcp__some__tool", `[${rows.join(",")}]`).summary);
+    expect(Object.entries(shared["…each of 300 items has"])).toEqual([["__proto__", "same"]]);
+  });
+
+  it("counts long column names against the budget", () => {
+    const names = Array.from({ length: 20 }, (_, i) => `a_rather_long_column_name_${i}`);
+    const rows = Array.from({ length: 300 }, (_, r) => Object.fromEntries(names.map((n, c) => [n, r * 20 + c])));
+    const { summary } = jsonHandler("mcp__some__tool", JSON.stringify(rows));
+    expect(JSON.parse(summary)[0]).toEqual({ "…columns": names });
+    expect(summary.length).toBeLessThanOrEqual(JSON_BUDGET);
+  });
+
   it("keeps items with nested values as objects", () => {
     const rows = Array.from({ length: 300 }, (_, i) => ({ id: i, tags: [`t${i}`] }));
     const shown = JSON.parse(jsonHandler("mcp__some__tool", JSON.stringify(rows)).summary);

@@ -43,12 +43,11 @@ const share = (remaining: number, rest: number) => Math.max(remaining / rest, Ma
 function sharedFields(items: Json[]): { [key: string]: Json } | null {
   if (items.length < 2 || !items.every(isObject)) return null;
   const [first, ...rest] = items as { [key: string]: Json }[];
-  const shared: { [key: string]: Json } = {};
-  for (const [k, v] of Object.entries(first)) {
+  const shared = Object.entries(first).filter(([k, v]) => {
     const json = JSON.stringify(v);
-    if (rest.every((item) => Object.hasOwn(item, k) &&JSON.stringify(item[k]) === json)) shared[k] = v;
-  }
-  return Object.keys(shared).length > 0 ? shared : null;
+    return rest.every((item) => Object.hasOwn(item, k) && JSON.stringify(item[k]) === json);
+  });
+  return shared.length > 0 ? Object.fromEntries(shared) : null;
 }
 
 function fitArray(items: Json[], budget: number): Json[] {
@@ -134,7 +133,8 @@ function fitObject(obj: { [key: string]: Json }, budget: number): { [key: string
 }
 
 function fitFieldsInOrder(entries: [string, Json][], budget: number): { [key: string]: Json } {
-  const out: { [key: string]: Json } = {};
+  // Pairs, not `out[k] = …`: assigning a field named `__proto__` would drop it uncounted.
+  const out: [string, Json][] = [];
   let remaining = budget;
   let shown = 0;
   for (; shown < entries.length && remaining >= MIN_PART; shown++) {
@@ -145,11 +145,11 @@ function fitFieldsInOrder(entries: [string, Json][], budget: number): { [key: st
     const fitted = fit(v, valueBudget);
     const used = keyCost + size(fitted);
     if (used > remaining) break;
-    out[k] = fitted;
+    out.push([k, fitted]);
     remaining -= used;
   }
-  if (shown < entries.length) out["…more fields"] = entries.length - shown;
-  return out;
+  if (shown < entries.length) out.push(["…more fields", entries.length - shown]);
+  return Object.fromEntries(out);
 }
 
 /** `value` within `budget` characters of compact JSON, or as close as its scalars allow. */
