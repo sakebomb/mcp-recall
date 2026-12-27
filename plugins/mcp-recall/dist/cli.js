@@ -8590,34 +8590,58 @@ function sharedFields(items) {
   if (items.length < 2 || !items.every(isObject2))
     return null;
   const [first, ...rest] = items;
-  const shared = {};
-  for (const [k, v] of Object.entries(first)) {
+  const shared = Object.entries(first).filter(([k, v]) => {
     const json = JSON.stringify(v);
-    if (rest.every((item) => (k in item) && JSON.stringify(item[k]) === json))
-      shared[k] = v;
-  }
-  return Object.keys(shared).length > 0 ? shared : null;
+    return rest.every((item) => Object.hasOwn(item, k) && JSON.stringify(item[k]) === json);
+  });
+  return shared.length > 0 ? Object.fromEntries(shared) : null;
 }
 function fitArray(items, budget) {
   const shared = sharedFields(items);
   const out = shared ? [fit({ [`\u2026each of ${items.length} items has`]: shared }, budget / 4)] : [];
-  const parts = shared ? items.map((item) => Object.fromEntries(Object.entries(item).filter(([k]) => !(k in shared)))) : items;
+  const parts = shared ? items.map((item) => Object.fromEntries(Object.entries(item).filter(([k]) => !Object.hasOwn(shared, k)))) : items;
   let remaining = budget - size(out) - 16;
-  let shown = 0;
-  for (;shown < parts.length && remaining >= MIN_PART; shown++) {
-    const itemBudget = share(remaining, parts.length - shown) - 1;
-    if (size(parts[shown]) > itemBudget && itemBudget < SHARE_FLOOR)
+  const table = fitTable(parts, remaining);
+  const shown = [];
+  while (shown.length < parts.length && remaining >= MIN_PART) {
+    const part = parts[shown.length];
+    const itemBudget = share(remaining, parts.length - shown.length) - 1;
+    if (size(part) > itemBudget && itemBudget < SHARE_FLOOR)
       break;
-    const fitted = fit(parts[shown], itemBudget);
+    const fitted = fit(part, itemBudget);
     const used = size(fitted) + 1;
     if (used > remaining)
       break;
-    out.push(fitted);
+    shown.push(fitted);
     remaining -= used;
   }
-  if (shown < parts.length)
-    out.push(`\u2026${parts.length - shown} more`);
+  const asTable = table !== null && table.rows.length > shown.length;
+  const count = asTable ? table.rows.length : shown.length;
+  if (asTable)
+    out.push({ "\u2026columns": table.columns }, ...table.rows);
+  else
+    out.push(...shown);
+  if (count < parts.length)
+    out.push(`\u2026${parts.length - count} more`);
   return out;
+}
+function fitTable(items, budget) {
+  if (items.length < 2 || !items.every(isObject2))
+    return null;
+  const columns = Object.keys(items[0]);
+  const regular = items.every((item) => Object.keys(item).length === columns.length && columns.every((c) => Object.hasOwn(item, c) && (item[c] === null || typeof item[c] !== "object")));
+  if (columns.length === 0 || !regular)
+    return null;
+  let remaining = budget - size({ "\u2026columns": columns }) - 1;
+  const rows = [];
+  for (const item of items) {
+    const row = columns.map((c) => item[c]);
+    remaining -= size(row) + 1;
+    if (remaining < 0)
+      break;
+    rows.push(row);
+  }
+  return { columns, rows };
 }
 function allocate(needs, budget) {
   const out = new Array(needs.length);
@@ -8640,7 +8664,7 @@ function fitObject(obj, budget) {
   return Object.fromEntries(entries.map(([k, v], i) => [k, fit(v, budgets[i] - keyCosts[i])]));
 }
 function fitFieldsInOrder(entries, budget) {
-  const out = {};
+  const out = [];
   let remaining = budget;
   let shown = 0;
   for (;shown < entries.length && remaining >= MIN_PART; shown++) {
@@ -8653,12 +8677,12 @@ function fitFieldsInOrder(entries, budget) {
     const used = keyCost + size(fitted);
     if (used > remaining)
       break;
-    out[k] = fitted;
+    out.push([k, fitted]);
     remaining -= used;
   }
   if (shown < entries.length)
-    out["\u2026more fields"] = entries.length - shown;
-  return out;
+    out.push(["\u2026more fields", entries.length - shown]);
+  return Object.fromEntries(out);
 }
 function fit(value, budget) {
   if (size(value) <= budget)
