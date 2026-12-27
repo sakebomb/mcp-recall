@@ -11123,10 +11123,14 @@ function looksLikeCsv(text) {
 `).filter((l) => l.trim().length > 0);
   if (lines.length < 3)
     return false;
-  const firstLineCommas = (lines[0].match(/,/g) ?? []).length;
-  return firstLineCommas >= 2;
+  const columns = splitCsvRow(lines[0]).length;
+  if (columns < 3)
+    return false;
+  const sample = lines.slice(1, 1 + DETECT_SAMPLE_ROWS);
+  const matching = sample.filter((l) => splitCsvRow(l).length === columns).length;
+  return matching / sample.length >= DETECT_MIN_MATCH;
 }
-var MAX_PREVIEW_ROWS2 = 5, csvHandler = (_toolName, output) => {
+var MAX_PREVIEW_ROWS2 = 5, DETECT_SAMPLE_ROWS = 50, DETECT_MIN_MATCH = 0.8, csvHandler = (_toolName, output) => {
   const raw = extractText(output);
   const originalSize = Buffer.byteLength(raw, "utf8");
   const lines = raw.split(`
